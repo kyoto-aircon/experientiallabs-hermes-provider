@@ -1,10 +1,10 @@
 """Contract tests for the plugin manifest and its ``config_schema``.
 
 Pins the settings-page surface (Hermes #64165): keys, types and defaults —
-both remaining fields are the ``/usage`` knobs, because provider credentials are
-edited through Hermes' native Settings → Providers → API keys tab. Uses Hermes'
-own manifest loader so the test fails when the manifest drifts from what Hermes
-actually parses.
+the two ``/usage`` knobs plus the default-off ``responses_wire`` opt-in,
+because provider credentials are edited through Hermes' native Settings →
+Providers → API keys tab. Uses Hermes' own manifest loader so the test fails
+when the manifest drifts from what Hermes actually parses.
 """
 
 from __future__ import annotations
@@ -25,6 +25,13 @@ def manifest():
     )
     assert parsed is not None, "plugin.yaml must parse"
     return parsed
+
+
+@pytest.fixture(scope="module")
+def responses_wire(plugin):
+    import importlib
+
+    return importlib.import_module(f"{plugin.__name__}.responses_wire")
 
 
 class TestManifestFields:
@@ -67,13 +74,16 @@ class TestConfigSchema:
     def test_keys_and_types(self, manifest):
         # Credentials are not settings: EXPLABS_API_KEY and EXPLABS_BASE_URL are
         # declared via env_vars and edited in Hermes' native Providers → API keys
-        # tab. Only the two /usage knobs belong to the plugin settings page.
+        # tab. The two /usage knobs plus the responses_wire opt-in belong to the
+        # plugin settings page.
         assert set(manifest.config_schema) == {
             "cost_api_base",
             "usage_timeout_s",
+            "responses_wire",
         }
         assert manifest.config_schema["cost_api_base"]["type"] == "str"
         assert manifest.config_schema["usage_timeout_s"]["type"] == "float"
+        assert manifest.config_schema["responses_wire"]["type"] == "bool"
 
     def test_no_secret_fields_duplicate_the_native_key_tab(self, manifest):
         # A secret field would be a second, unsynced editor of the same .env
@@ -90,8 +100,12 @@ class TestConfigSchema:
             == "https://api.experientiallabs.ai/api/v1"
         )
         assert manifest.config_schema["usage_timeout_s"]["default"] == 4.0
+        # W5: the Responses wire is an advanced opt-in — default OFF, always.
+        assert manifest.config_schema["responses_wire"]["default"] is False
 
-    def test_manifest_defaults_match_the_module_fallbacks(self, manifest, account_usage):
+    def test_manifest_defaults_match_the_module_fallbacks(
+        self, manifest, account_usage, responses_wire
+    ):
         # The settings pages render the manifest defaults while the usage
         # hook falls back to the module constants; drift would show users one
         # value while the fetch quietly used another.
@@ -102,6 +116,11 @@ class TestConfigSchema:
             account_usage._KEY_URL,
         )
         assert schema["usage_timeout_s"]["default"] == account_usage._HTTP_TIMEOUT_S
+        assert (
+            schema["responses_wire"]["default"]
+            == responses_wire._DEFAULT_RESPONSES_WIRE
+        )
+        assert responses_wire.RESPONSES_WIRE_SETTING == "responses_wire"
 
     def test_every_field_documented_and_optional(self, manifest):
         # The settings page is the user-facing surface: every key needs a
@@ -149,14 +168,39 @@ class TestConfigSchema:
             "should be str (got dict)"
         ]
 
+    def test_responses_wire_type_warning(self, manifest):
+        # The bool opt-in rejects strings and ints (bool is an int subclass,
+        # but 1 is not a bool): a hand-edited config.yaml gets the warning.
+        from hermes_cli.plugins_manifest import validate_config_schema
+
+        warnings = validate_config_schema(
+            manifest.name, manifest.config_schema, {"responses_wire": "yes"}
+        )
+        assert warnings == [
+            "plugins.entries.hermes-experientiallabs.settings.responses_wire "
+            "should be bool (got str)"
+        ]
+        warnings = validate_config_schema(
+            manifest.name, manifest.config_schema, {"responses_wire": 1}
+        )
+        assert warnings == [
+            "plugins.entries.hermes-experientiallabs.settings.responses_wire "
+            "should be bool (got int)"
+        ]
+
     def test_valid_typed_settings_produce_no_warnings(self, manifest):
-        # An int satisfies the float field (Hermes' float accepts int), and a
-        # str satisfies cost_api_base: a clean settings block stays warning-free.
+        # An int satisfies the float field (Hermes' float accepts int), a
+        # str satisfies cost_api_base, and a bool satisfies responses_wire:
+        # a clean settings block stays warning-free.
         from hermes_cli.plugins_manifest import validate_config_schema
 
         warnings = validate_config_schema(
             manifest.name,
             manifest.config_schema,
-            {"cost_api_base": "https://mirror.test/api/v1", "usage_timeout_s": 4},
+            {
+                "cost_api_base": "https://mirror.test/api/v1",
+                "usage_timeout_s": 4,
+                "responses_wire": True,
+            },
         )
         assert warnings == []
