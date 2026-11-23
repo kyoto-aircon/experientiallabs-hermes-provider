@@ -1,0 +1,11 @@
+name: image-gen-experientiallabs
+version: 0.1.0
+description: "Experiential Labs image generation backend. OpenAI Images API shape on the gateway: POST /v1/images/generations (text-to-image) and POST /v1/images/edits (multipart image edit). Offers only models whose public catalog output_modalities include image; uses the same EXPLABS_API_KEY as the hermes-experientiallabs chat provider."
+author: Experiential Labs community
+kind: backend
+requires_env:
+  - EXPLABS_API_KEY
+optional_env:
+  - EXPERIENTIALLABS_API_KEY
+  - EXPLABS_BASE_URL
+  - EXPLABS_IMAGE_MODEL
