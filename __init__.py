@@ -72,6 +72,7 @@ if __package__:
         merge_fast_slugs,
         picker_catalog,
     )
+    from .responses_wire import api_mode_for_responses_wire
     from .retry_hints import rate_limit_error_context
     from .sampling import resolve_temperature_override
 else:  # pragma: no cover - only when imported without package context
@@ -103,6 +104,7 @@ else:  # pragma: no cover - only when imported without package context
         merge_fast_slugs,
         picker_catalog,
     )
+    from responses_wire import api_mode_for_responses_wire
     from retry_hints import rate_limit_error_context
     from sampling import resolve_temperature_override
 
@@ -466,6 +468,20 @@ def _setup_reasoning_efforts(model: str) -> tuple[str, ...] | None:
 class ExperientialLabsProfile(ProviderProfile):
     """Experiential Labs gateway — Nous-parity catalog, reasoning, cost, and /usage hooks."""
 
+    def api_mode_for_model(self, model: str, *, api_key: str | None = None) -> str | None:
+        """Opt-in native Responses wire for OpenAI-family slugs (W5).
+
+        Returns ``"codex_responses"`` for ``gpt-*``/``chatgpt-*`` chat slugs
+        ONLY when the ``responses_wire`` plugin setting is enabled; ``None``
+        (the default) keeps the static ``chat_completions`` wire for every
+        model. Pure hot path: answers from the id alone (``api_key`` is
+        ignored — no catalog normalization needed); the only I/O is Hermes'
+        readonly config load, read lazily and fail-open in
+        ``responses_wire.py`` like ``account_usage.resolve_usage_settings``.
+        Safe on the v0.21.6 floor: the hook simply never gets called there.
+        """
+        return api_mode_for_responses_wire(model)
+
     def fetch_models(
         self,
         *,
@@ -719,6 +735,12 @@ _OPTIONAL_PROFILE_FIELDS: dict[str, Any] = {
     "static_models": _FALLBACK_MODELS,
     "picker_after": "openrouter",
     "registry_after": "openrouter",
+    # W5: the gateway documents no context_management (native compaction)
+    # support on /v1/responses — never send it. The other responses_* defaults
+    # already match the verified gateway contract (store:false full-input
+    # replay, prompt_cache_key affinity hint, URL-derived issuer stamp,
+    # generic reasoning+include shape); see responses_wire.py / plan-w5.md.
+    "responses_native_compaction": False,
 }
 _SUPPORTED_PROFILE_FIELDS = getattr(ProviderProfile, "__dataclass_fields__", {})
 _EXTRA_PROFILE_KWARGS = {

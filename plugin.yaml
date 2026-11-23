@@ -27,3 +27,14 @@ config_schema:
     description: >-
       Advanced — per-request timeout for the two /usage GETs. Hermes allows
       the usage hook 10 seconds total, so values above 4.5 are clamped.
+  responses_wire:
+    type: bool
+    default: false
+    label: Native Responses wire (OpenAI models)
+    description: >-
+      Advanced — route OpenAI-family chat models (gpt-*, chatgpt-*) through
+      the gateway's native /v1/responses endpoint instead of Chat
+      Completions, enabling encrypted reasoning replay on native OpenAI
+      lanes. Default off; every other model stays on Chat Completions.
+      Needs a Hermes core with per-model wire routing (newer than v0.21.6);
+      on older cores the setting is simply never consulted.
