@@ -269,6 +269,13 @@ def parse_v1_model_item(item: Any) -> dict[str, Any] | None:
         "supports_reasoning",
         "supports_temperature",
         "sampling_requires_reasoning_none",
+        # Preserved-thinking lanes (W2): the gateway returns plaintext
+        # reasoning_content only where the operator declared the model
+        # exposes reasoning; on a tool turn of such a lane the field is an
+        # opaque carrier worth replaying verbatim (carriers.py). Absent
+        # stays absent — unknown is not False.
+        "reasoning_content_native",
+        "reasoning_output_exposed",
     ):
         val = item.get(flag)
         if isinstance(val, bool):
