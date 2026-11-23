@@ -15,6 +15,15 @@ from types import SimpleNamespace
 
 import pytest
 
+# The carrier seam landed after the declared `requires_hermes` floor (v0.21.6),
+# where neither `agent.reasoning_carriers` nor the profile field exists. The
+# plugin itself degrades to "no declaration" there; skip the contract tests
+# rather than erroring at collection on CI's floor checkout.
+pytest.importorskip(
+    "agent.reasoning_carriers",
+    reason="reasoning carriers are newer than the v0.21.6 requires_hermes floor",
+)
+
 EXPLABS_URL = "https://api.experientiallabs.ai/v1"
 RC = "reasoning_content"
 CARRIER_TYPE = "hermes.native_assistant"
