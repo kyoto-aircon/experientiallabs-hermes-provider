@@ -1,0 +1,10 @@
+name: tts-experientiallabs
+version: 0.1.0
+description: "Experiential Labs text-to-speech backend. OpenAI Audio API shape: POST /v1/audio/speech returns audio bytes. Serves catalog-attested audio-output models (gpt-4o-mini-tts, tts-1, tts-1-hd, ElevenLabs and Gemini TTS lanes) with the same EXPLABS_API_KEY as the hermes-experientiallabs chat provider."
+author: Experiential Labs community
+kind: backend
+requires_env:
+  - EXPLABS_API_KEY
+optional_env:
+  - EXPERIENTIALLABS_API_KEY
+  - EXPLABS_BASE_URL
