@@ -9,11 +9,15 @@ registers Experiential Labs (experientiallabs.ai, an OpenAI-compatible
 gateway) as a first-class provider. Hermes loads it via plugin discovery
 (`plugin.yaml` + `__init__.py`) — it is never installed as a Python package.
 
+`media/` holds three sibling plugins (image gen, TTS, STT) that ride the same
+key but are installed separately.
+
 ## Layout
 
 - `plugin.yaml` — manifest: `name: hermes-experientiallabs`, `kind:
   model-provider`, `version` (bump for releases), and the `config_schema`
-  that renders the Desktop settings page — only the two `/usage` knobs.
+  that renders the Desktop settings page — the two `/usage` knobs plus the
+  `responses_wire` opt-in.
 - `__init__.py` — the provider profile (`ExperientialLabsProfile`): env vars,
   base URL, fallback models, dynamic `model_capabilities` view, per-model
   `get_max_tokens`, dynamic aux/vision resolution, reasoning effort clamping
@@ -21,17 +25,25 @@ gateway) as a first-class provider. Hermes loads it via plugin discovery
   `supported_reasoning_efforts`, `setup_reasoning_efforts`, `reasoning_payload`),
   per-request ZDR (`build_extra_body`), `X-Explabs-Session-Id` / `X-Explabs-Tags`
   headers, live context lengths, `max_tokens_param`, `get_usage_cost`,
-  `fetch_account_usage`, `invalidate_catalog_cache`, and
-  `classify_experientiallabs_api_error`.
+  `fetch_account_usage`, `invalidate_catalog_cache`,
+  `classify_experientiallabs_api_error`, the picker hooks (`picker_catalog`,
+  `static_models`, `picker_after`/`registry_after`), per-model wire selection
+  (`api_mode_for_model`), carrier replay (`replay_message_carriers`), and the
+  guarded post-floor fields (`message_carrier_text`,
+  `responses_native_compaction`) applied through `_OPTIONAL_PROFILE_FIELDS`.
 - `catalog.py` — live `/v1/models` + keyless `/api/models` metadata layer:
   filters non-chat/non-tool models, parses context windows (`max_input_tokens`
   preferred over raw `context_window`), `max_output_tokens`, `supports_tools`,
   `supports_vision`/`input_modalities`, `model_family`, `chat_max_tokens_field`,
-  reasoning effort vocabularies, and nano-USD pricing (including cache
-  read/write, 1h cache writes, long-context tiers, and `:fast` 2x), exposes
-  `CatalogCapabilitiesView` on `ProviderProfile.model_capabilities` for Hermes'
-  `models_dev` seam, maintains a per-home memory + disk mirror cache with
-  background async warming (never blocks hot paths), and computes
+  temperature bounds (`minimum_temperature`/`maximum_temperature`,
+  `supports_temperature`, `sampling_requires_reasoning_none`), carrier
+  attestation (`reasoning_content_native`, `reasoning_output_exposed`),
+  reasoning effort vocabularies, `service_tier_pricing_enabled` /
+  `pricing.priority` (`:fast` attestation), and nano-USD pricing (including
+  cache read/write, 1h cache writes, long-context tiers, and `:fast` 2x),
+  exposes `CatalogCapabilitiesView` on `ProviderProfile.model_capabilities` for
+  Hermes' `models_dev` seam, maintains a per-home memory + disk mirror cache
+  with background async warming (never blocks hot paths), and computes
   inline/BYOK/rate-card `CostResult` values.
 - `account_usage.py` — the `/usage` snapshot: wallet balance from
   `GET /api/v1/credits`, key cap with cadence-aware UTC resets
@@ -40,11 +52,30 @@ gateway) as a first-class provider. Hermes loads it via plugin discovery
 - `free_models.py` — dynamic `:free` discovery: pure builders
   (`free_suffix_slugs`, `merge_free_slugs`) plus the fail-open keyless probe
   (`fetch_free_suffix_slugs`) of the public catalog's `promotions` array.
+- `picker.py` — picker UX: catalog-attested `:fast` variants
+  (`fast_suffix_slugs`, `merge_fast_slugs`) and the cache-first
+  `picker_catalog(force_refresh)` hook Hermes' `/model` picker consults.
+- `sampling.py` — `resolve_temperature_override(entry, caller_temperature,
+  *, reasoning_disabled)`: pinned routes get their pin, ranged routes a clamped
+  value, `supports_temperature: false` routes the field omitted entirely.
+- `carriers.py` — preserved-thinking carrier: `reasoning_carrier_declaration`,
+  pure `replay_decision`, and `install_generic_carrier_fallback()` which keeps
+  non-declaring routes byte-identical to core's generic replay table.
+- `retry_hints.py` — turns gateway rate-limit headers/bodies into the reset
+  hint Hermes shows on a 429 verdict.
+- `responses_wire.py` — `api_mode_for_responses_wire`: routes OpenAI-family
+  models to `/v1/responses` when the `responses_wire` setting is on.
+- `media/` — sibling plugins `image-gen-experientiallabs`,
+  `tts-experientiallabs`, `stt-experientiallabs` (each its own `plugin.yaml`,
+  `kind: backend`), plus `media/README.md`. They share `EXPLABS_API_KEY` but
+  import nothing from the chat provider.
 - `conftest.py` — pytest bootstrap: finds a real `hermes-agent` checkout,
   bridges its venv deps, and loads the plugin as a package the way Hermes'
   provider discovery does.
 - `tests/` — `test_profile.py`, `test_account_usage.py`, `test_manifest.py`,
-  `test_classify.py`, `test_free_models.py`, `test_catalog.py`.
+  `test_classify.py`, `test_free_models.py`, `test_catalog.py`,
+  `test_sampling.py`, `test_carriers.py`, `test_retry_safety.py`,
+  `test_picker.py`, `test_responses_wire.py`, `test_media_backends.py`.
 - `pyproject.toml` — pytest config plus a minimal `[project]` table. There is
   intentionally no build backend; the `[project]` version only exists because
   Hermes' plugin manager copies this file into a uv workspace and `uv lock`
@@ -68,11 +99,21 @@ Hermes checkout discovery for tests: `HERMES_AGENT_ROOT`, then
 
 - **Fail open.** `fetch_account_usage` must never raise into Hermes; it
   returns `None` on any failure, exactly like the dispatch boundary expects.
+  The same rule holds for every catalog-reading hook (`replay_message_carriers`,
+  `api_mode_for_model`, `picker_catalog`, sampling resolution): return the
+  neutral answer, never raise into a turn.
+- **Post-floor fields are guarded.** `requires_hermes` pins the CI floor at
+  `v0.21.6`, so any newer `ProviderProfile` field goes into
+  `_OPTIONAL_PROFILE_FIELDS` and is only passed when
+  `ProviderProfile.__dataclass_fields__` accepts it. Tests that need a newer
+  core module `pytest.importorskip` it rather than importing at module scope.
 - **Money is `Decimal`, never `float`** — the Cost API returns decimal
   strings. Keep present-but-zero distinct from absent (`_pick` exists for
   that; a hard `$0` cap is not "no cap").
 - **Pure builders.** The response→window builders in `account_usage.py` do no
-  I/O and stay unit-testable; only the fetch path talks to the network.
+  I/O and stay unit-testable; only the fetch path talks to the network. Same
+  split in `free_models.py`, `picker.py` and `carriers.py`: builders pure, one
+  I/O function per module.
 - **Lazy imports.** Only stdlib at module load; `httpx` and Hermes internals
   import inside the fetch path.
 - **Budget.** Two sequential GETs with 4s timeouts each — Hermes' hook
@@ -85,15 +126,16 @@ Hermes checkout discovery for tests: `HERMES_AGENT_ROOT`, then
   advanced base-URL field. Do not add secret `config_schema` fields: they are
   a second, unsynced editor of the same `.env` lines (Desktop-only anyway —
   the TUI plugins hub does not render `config_schema`).
-- **Optional settings.** `plugin.yaml` declares a `config_schema` for the two
-  knobs with no native home (`cost_api_base`, `usage_timeout_s`). They live
-  under `plugins.entries.hermes-experientiallabs.settings` in `config.yaml`,
-  read lazily and fail-open by `resolve_usage_settings` in `account_usage.py`
-  (the usage timeout clamps to 4.5s so 2 GETs fit the 10s deadline). Settings
-  apply per `/usage` call. Do NOT expose `aux_model` or
-  `fallback_models` as settings — Hermes consumes them from the profile as
-  provider metadata (aux ladder, curated picker floor); there is no
-  Hermes-side user override by design.
+- **Optional settings.** `plugin.yaml` declares a `config_schema` for the
+  knobs with no native home (`cost_api_base`, `usage_timeout_s`,
+  `responses_wire`). They live under
+  `plugins.entries.hermes-experientiallabs.settings` in `config.yaml`, read
+  lazily and fail-open by `resolve_usage_settings` in `account_usage.py` (the
+  usage timeout clamps to 4.5s so 2 GETs fit the 10s deadline). Settings apply
+  per `/usage` call. Do NOT expose `aux_model` or `fallback_models` as
+  settings — Hermes consumes them from the profile as provider metadata (aux
+  ladder, curated picker floor); there is no Hermes-side user override by
+  design.
 - **Free models are two kinds, credited differently.** "Free" models are
   stable $0 catalog routes (wallet-billed at $0); `:free` variants are
   promotional routes drawn from a separate free allowance (hourly/daily token
@@ -103,6 +145,18 @@ Hermes checkout discovery for tests: `HERMES_AGENT_ROOT`, then
   allowance", and a 404 on a `:free` slug classifies as `model_not_found`
   with fallback (retired route, dead for every credential — same rule as the
   built-in Nous provider's retired free routes).
+- **`:fast` is attested, never assumed.** A `<slug>:fast` variant exists only
+  where the catalog attests it (`service_tier_pricing_enabled` or a non-null
+  `pricing.priority`); it bills at 2x the standard rate, and a model without
+  a fast path answers 400 `model_has_no_fast_path` (classified as
+  `model_not_found` with fallback). A cold catalog cache therefore derives no
+  `:fast` variants at all.
+- **Carrier replay is catalog-gated.** `reasoning_content` is replayed on a
+  route only where the catalog attests `reasoning_content_native`; otherwise
+  it is stripped (always safe), and edited turns drop it with disclosure —
+  never a 400. The declaration must stay suppressed inside the plugin host
+  process (`HERMES_PLUGIN_HOST_PROCESS`), where
+  `install_generic_carrier_fallback()` cannot run.
 - **Version sync.** Bump `plugin.yaml` `version` and `pyproject.toml`
   `[project]` version together; `test_manifest.py` cross-checks both (and
   that manifest defaults match the module constants).
@@ -129,8 +183,10 @@ Hermes checkout discovery for tests: `HERMES_AGENT_ROOT`, then
   `:free` route 404s, and the classify hook turns that into fallback. Do not
   try to parse expiry dates out of promo labels.
 - Some routes pin sampling parameters (the Claude 5 family pins
-  `temperature`), so auxiliary calls that send a temperature can 400 —
-  gateway behaviour, not a plugin setting.
+  `temperature` to `1.0`), others publish an accepted range, and 73 routes
+  reject the field outright. `sampling.py` resolves the caller's temperature
+  against the cached entry (pin → clamp → omit). Do not widen this into a
+  gateway "fix": the bounds come from `/v1/models`.
 - `prompt_cache_key` is deliberately not advertised: the gateway treats it as
   an affinity hint, so there is nothing to gain and it avoids sending an
   unknown top-level field.
