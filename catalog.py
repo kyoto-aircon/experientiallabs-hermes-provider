@@ -251,7 +251,18 @@ def parse_v1_model_item(item: Any) -> dict[str, Any] | None:
     if max_out is not None:
         entry["max_output_tokens"] = max_out
 
-    for flag in ("supports_tools", "supports_completions", "supports_reasoning"):
+    for flag in (
+        "supports_tools",
+        "supports_completions",
+        "supports_reasoning",
+        # Preserved-thinking lanes (W2): the gateway returns plaintext
+        # reasoning_content only where the operator declared the model
+        # exposes reasoning; on a tool turn of such a lane the field is an
+        # opaque carrier worth replaying verbatim (carriers.py). Absent
+        # stays absent — unknown is not False.
+        "reasoning_content_native",
+        "reasoning_output_exposed",
+    ):
         val = item.get(flag)
         if isinstance(val, bool):
             entry[flag] = val
