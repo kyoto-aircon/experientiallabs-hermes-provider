@@ -11,14 +11,20 @@ profile automatically wires it into:
 
 - the auth registry and setup wizard
 - Desktop **Settings → Providers** (keys tab) and `hermes model`
-- the `/model` picker (live `GET /v1/models` filtered to chat/tool-capable models + dynamic `:free` promo variants, with a curated offline fallback)
+- the `/model` picker (live `GET /v1/models` filtered to chat/tool-capable models + dynamic `:free` promo variants + catalog-attested `:fast` priority tiers, with a curated offline fallback; a cache-first `picker_catalog` hook keeps the picker warm without extra keyed HTTP)
 - catalog-backed per-model capabilities (`model_capabilities` for Hermes' `models_dev` badges/image-routing seam: `supports_tools`, `supports_reasoning`, `supports_vision` from `/api/models`, `max_input_tokens` context window, `max_output_tokens`, and `model_family`) plus `get_max_tokens`
-- catalog-backed reasoning control (per-model effort clamping, mandatory-reasoning disable omission, setup effort picker)
+- catalog-backed reasoning control (per-model effort clamping, mandatory-reasoning disable omission, setup effort picker) and temperature clamping against per-model pins/ranges
+- preserved thinking (`reasoning_content` replay) on lanes that attest a native carrier, with a generic-replay fallback so other providers' wires stay untouched
 - conversation linking (`X-Explabs-Session-Id`), non-PII attribution tags (`X-Explabs-Tags`), and per-request ZDR (`provider.zdr`) when connector data requires it
 - accurate per-model context windows (`get_model_context_length` / `live_context_length`), `max_tokens_param`, and live aux/vision fallback
-- cost attribution (`:free` allowance $0, BYOK pass-through, inline `usage.cost` actual USD, and cached `/v1/models` nano-USD rate-card fallback)
+- cost attribution (`:free` allowance $0, `:fast` at the 2x priority rate, BYOK pass-through, inline `usage.cost` actual USD, and cached `/v1/models` nano-USD rate-card fallback)
+- retry safety: rate-limit verdicts carry the gateway's reset hint, and guardrail 400s (`unsupported_capability`, `content_filter`) classify as retryable
+- opt-in native Responses wire for OpenAI-family models (`responses_wire`)
 - `hermes doctor` (a `/models` health check)
 - `/usage` (wallet balance, cadence-aware key cap, depleted-credit warning, and key spend rollups)
+
+Sibling plugins under [`media/`](media/README.md) add image generation, TTS and
+STT on the same key.
 
 ## Install
 
@@ -82,7 +88,7 @@ with `hermes auth add experientiallabs`, the setup wizard, or `/model` in the
 TUI. That card also carries the advanced **base URL override**
 (`EXPLABS_BASE_URL`) — nothing is duplicated in the plugin's own form.
 
-**The two `/usage` knobs** live in Desktop → **Settings → Plugins →
+**The three plugin knobs** live in Desktop → **Settings → Plugins →
 Experiential Labs**. The TUI plugins hub does not render plugin forms; set
 these in `config.yaml` there.
 
@@ -90,6 +96,7 @@ these in `config.yaml` there.
 | --- | --- | --- | --- |
 | **Cost API base URL** | string | `https://api.experientiallabs.ai/api/v1` | **Advanced** — base for the `/usage` endpoints. Only set this if the `EXPLABS_BASE_URL` chat mirror also serves the Cost API (`GET /credits`, `GET /key`). |
 | **Usage fetch timeout (seconds)** | float | `4.0` | **Advanced** — per-request timeout for the two `/usage` GETs. Hermes allows the usage hook 10s total, so values above `4.5` are clamped. |
+| **Native Responses wire (OpenAI models)** | bool | `false` | **Advanced** — route OpenAI-family chat models (`gpt-*`, `chatgpt-*`) through the gateway's native `/v1/responses` endpoint, enabling encrypted reasoning replay on OpenAI lanes. Every other model stays on Chat Completions. Needs a Hermes core with per-model wire routing (newer than `v0.21.6`); older cores never consult it. |
 
 These live under `plugins.entries.hermes-experientiallabs.settings` in
 `config.yaml` if you prefer editing files directly. The key and base URL are
@@ -117,7 +124,7 @@ ladder — Hermes consumes both from the profile by design.
 
 `/usage` calls `GET /api/v1/credits` for the wallet balance and
 `GET /api/v1/key` for the key's daily USD cap (resets 00:00 UTC). Both are
-best-effort: the hook returns nothing rather than failing. The two advanced
+best-effort: the hook returns nothing rather than failing. The two usage
 settings above (Cost API base URL, timeout) apply to these calls only.
 
 ## Privacy / network
@@ -140,9 +147,12 @@ itself.
 ## Notes / limitations
 
 - Some routes pin sampling parameters (the Claude 5 family pins
-  `temperature`). Hermes' session-title side call sends a temperature, so those
-  models can 400 on auxiliary calls and fall back to the default. This is
-  gateway behaviour, not a plugin setting.
+  `temperature` to `1.0`; others publish an accepted range or reject the
+  parameter outright). Hermes' session-title side call sends a temperature, so
+  the profile clamps or omits it per catalog entry (`sampling.py`) — pinned
+  routes get their pin, ranged routes get a clamped value, and
+  `supports_temperature: false` routes never receive the field. Gateway
+  behaviour is the source of truth here, not a plugin setting.
 - `prompt_cache_key` is deliberately not advertised (`supports_prompt_cache_key`
   is left off); the gateway treats it as an affinity hint, so there is nothing
   to gain and it avoids sending an unknown top-level field.
