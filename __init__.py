@@ -8,6 +8,10 @@ against Hermes' built-in Nous Portal provider wherever the gateway and
   catalog at ``GET /v1/models`` (filtering non-chat/non-tool rows, merging
   dynamic ``:free`` promo variants from ``free_models.py``, and seeding the
   in-memory + disk metadata cache in ``catalog.py`` at zero extra network cost).
+- Picker UX (``picker.py``): catalog-attested ``<slug>:fast`` priority-tier
+  variants merged after the ``:free`` promos, a cache-first ``picker_catalog``
+  hook (``force_refresh`` runs the live fetch), and curated ``static_models``
+  with deliberate provider-row placement (post-floor fields, guarded).
 - Reasoning control (``build_api_kwargs_extras``, ``supported_reasoning_efforts``,
   ``setup_reasoning_efforts``, ``reasoning_payload``): catalog-backed effort
   clamping and mandatory-reasoning disable omission (omit > HTTP 400).
@@ -63,6 +67,11 @@ if __package__:
         fetch_free_suffix_slugs,
         merge_free_slugs,
     )
+    from .picker import (
+        fast_suffix_slugs,
+        merge_fast_slugs,
+        picker_catalog,
+    )
     from .retry_hints import rate_limit_error_context
     from .sampling import resolve_temperature_override
 else:  # pragma: no cover - only when imported without package context
@@ -88,6 +97,11 @@ else:  # pragma: no cover - only when imported without package context
         _FREE_PROBE_TIMEOUT_S,
         fetch_free_suffix_slugs,
         merge_free_slugs,
+    )
+    from picker import (
+        fast_suffix_slugs,
+        merge_fast_slugs,
+        picker_catalog,
     )
     from retry_hints import rate_limit_error_context
     from sampling import resolve_temperature_override
@@ -459,20 +473,27 @@ class ExperientialLabsProfile(ProviderProfile):
         base_url: str | None = None,
         timeout: float = 8.0,
     ) -> list[str] | None:
-        """Live ``/v1/models`` (seeded + tool-filtered) plus current ``:free`` variants.
+        """Live ``/v1/models`` (seeded + tool-filtered) plus ``:free`` and ``:fast`` variants.
 
         Fetches ``GET /v1/models`` once via ``fetch_v1_catalog`` (filtering out
         embeddings/TTS/non-tool entries and seeding the in-memory + disk
         metadata cache at zero extra network cost), then merges dynamic
         ``<slug>:free`` promotional variants from the keyless public catalog
-        probe. Both probes fail open independently; with neither, Hermes falls
+        probe, then catalog-attested ``<slug>:fast`` priority-tier variants
+        (``picker.py``) for listed models — a cold catalog cache adds nothing.
+        Both probes fail open independently; with neither, Hermes falls
         back to ``fallback_models``.
         """
         live = fetch_v1_catalog(
             api_key=api_key, base_url=base_url, timeout=timeout
         )
         free = fetch_free_suffix_slugs(timeout=min(_FREE_PROBE_TIMEOUT_S, timeout))
-        return merge_free_slugs(live, free)
+        merged = merge_free_slugs(live, free)
+        # :fast derivation reads the cache the live fetch just seeded; scoped
+        # to the listed models so unlisted/non-chat entries never advertise a
+        # fast path, and a cold cache contributes nothing.
+        fast = fast_suffix_slugs(get_cached_entries(warm=False), listed=merged or ())
+        return merge_fast_slugs(merged, fast)
 
     def invalidate_catalog_cache(self) -> None:
         """Drop in-process catalog caches on ``/model --refresh``."""
@@ -691,6 +712,13 @@ _OPTIONAL_PROFILE_FIELDS: dict[str, Any] = {
     # could not run there, stripping reasoning_content off other providers'
     # wires. Empty string = undeclared. See carriers.py.
     "message_carrier_text": reasoning_carrier_declaration(),
+    # Picker UX: provider-owned catalog source (cache-first, force_refresh
+    # runs the live fetch), the curated static row, and deliberate placement
+    # right after OpenRouter in the picker table and the auth registry.
+    "picker_catalog": picker_catalog,
+    "static_models": _FALLBACK_MODELS,
+    "picker_after": "openrouter",
+    "registry_after": "openrouter",
 }
 _SUPPORTED_PROFILE_FIELDS = getattr(ProviderProfile, "__dataclass_fields__", {})
 _EXTRA_PROFILE_KWARGS = {
