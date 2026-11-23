@@ -275,8 +275,22 @@ def parse_v1_model_item(item: Any) -> dict[str, Any] | None:
     if mt_field in _KNOWN_MAX_TOKENS_FIELDS:
         entry["chat_max_tokens_field"] = mt_field
 
+    # Fast-path attestation: the gateway runs ``<slug>:fast`` on a priority
+    # service tier at 2x standard rates. ``service_tier_pricing_enabled`` and
+    # a non-null ``pricing.priority`` tier both attest the fast path; the
+    # picker derives ``:fast`` variants from these (picker.py), never hardcoded.
+    stp = item.get("service_tier_pricing_enabled")
+    if isinstance(stp, bool):
+        entry["service_tier_pricing_enabled"] = stp
+
     pricing_raw = item.get("pricing")
     pricing = _parse_pricing_tier(pricing_raw)
+    if isinstance(pricing_raw, dict) and isinstance(pricing_raw.get("priority"), dict):
+        # A non-null ``priority`` tier attests the ``<slug>:fast`` path. Keep
+        # it verbatim: presence is the attestation, and ``:fast`` costing uses
+        # the 2x standard-rate multiplier rather than these rates.
+        pricing = pricing or {}
+        pricing["priority"] = dict(pricing_raw["priority"])
     if pricing:
         lc_raw = pricing_raw.get("long_context") if isinstance(pricing_raw, dict) else None
         if isinstance(lc_raw, dict):
