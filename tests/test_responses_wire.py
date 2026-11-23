@@ -203,7 +203,7 @@ class TestKnobOff:
     def test_none_with_resolution_time_api_key(self, profile, knob):
         # A string api_key (resolution-time caller) must not change the answer.
         knob(False)
-        assert profile.api_mode_for_model("gpt-6-luna", api_key="***") is None
+        assert profile.api_mode_for_model("gpt-6-luna", api_key="test-key") is None
 
     def test_static_api_mode_stays_chat(self, profile, knob):
         knob(False)
@@ -234,8 +234,8 @@ class TestKnobOn:
 
     def test_api_key_is_ignored_id_alone_decides(self, profile, knob):
         knob(True)
-        assert profile.api_mode_for_model("gpt-6-luna", api_key="***") == "codex_responses"
-        assert profile.api_mode_for_model("deepseek-v4-flash", api_key="***") is None
+        assert profile.api_mode_for_model("gpt-6-luna", api_key="test-key") == "codex_responses"
+        assert profile.api_mode_for_model("deepseek-v4-flash", api_key="test-key") is None
 
     def test_static_api_mode_stays_chat(self, profile, knob):
         # The knob routes per model; the declared static wire is unchanged.
