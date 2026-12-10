@@ -14,7 +14,7 @@ key but are installed separately.
 
 ## Layout
 
-- `plugin.yaml` — manifest: `name: hermes-experientiallabs`, `kind:
+- `plugin.yaml` — manifest: `name: experientiallabs-hermes-provider`, `kind:
   model-provider`, `version` (bump for releases), and the `config_schema`
   that renders the Desktop settings page — the two `/usage` knobs plus the
   `responses_wire` opt-in.
@@ -75,7 +75,8 @@ key but are installed separately.
 - `tests/` — `test_profile.py`, `test_account_usage.py`, `test_manifest.py`,
   `test_classify.py`, `test_free_models.py`, `test_catalog.py`,
   `test_sampling.py`, `test_carriers.py`, `test_retry_safety.py`,
-  `test_picker.py`, `test_responses_wire.py`, `test_media_backends.py`.
+  `test_picker.py`, `test_responses_wire.py`, `test_media_backends.py`,
+  `test_reasoning_routes.py`, `test_conftest_bridge.py`.
 - `pyproject.toml` — pytest config plus a minimal `[project]` table. There is
   intentionally no build backend; the `[project]` version only exists because
   Hermes' plugin manager copies this file into a uv workspace and `uv lock`
@@ -86,14 +87,18 @@ key but are installed separately.
 ## Commands
 
 ```bash
-python -m pytest            # offline suite (integration/live deselected)
-python -m pytest -m live    # live gateway tests (needs EXPLABS_API_KEY)
-hermes plugins doctor .     # manifest + profile sanity check (needs Hermes)
+py -3.14 -m pytest            # offline suite (integration/live deselected)
+py -3.14 -m pytest -m live    # live gateway tests (needs EXPLABS_API_KEY)
+hermes plugins validate .     # catalog admission checks (must pass)
+hermes plugins doctor .       # manifest + profile sanity check
 ```
 
-Hermes checkout discovery for tests: `HERMES_AGENT_ROOT`, then
-`%LOCALAPPDATA%\hermes\hermes-agent`, `~/.local/share/hermes/hermes-agent`,
-`~/AppData/Local/hermes/hermes-agent`.
+Hermes' bundled `python` (often first on PATH on Windows) has no pytest, so
+run pytest from a separate interpreter of the same Python version
+(`py -3.14 -m pip install pytest` once). `conftest.py` finds Hermes via
+`HERMES_AGENT_ROOT`, then `<hermes home>/hermes-agent`, then the plugin
+manager's `installs/<key>/environments/<id>/workspace` recorded in
+`installs/<key>/facts.json`, and bridges that env's site-packages.
 
 ## Rules
 
@@ -129,7 +134,7 @@ Hermes checkout discovery for tests: `HERMES_AGENT_ROOT`, then
 - **Optional settings.** `plugin.yaml` declares a `config_schema` for the
   knobs with no native home (`cost_api_base`, `usage_timeout_s`,
   `responses_wire`). They live under
-  `plugins.entries.hermes-experientiallabs.settings` in `config.yaml`, read
+  `plugins.entries.experientiallabs-hermes-provider.settings` in `config.yaml`, read
   lazily and fail-open by `resolve_usage_settings` in `account_usage.py` (the
   usage timeout clamps to 4.5s so 2 GETs fit the 10s deadline). Settings apply
   per `/usage` call. Do NOT expose `aux_model` or `fallback_models` as
@@ -151,6 +156,16 @@ Hermes checkout discovery for tests: `HERMES_AGENT_ROOT`, then
   a fast path answers 400 `model_has_no_fast_path` (classified as
   `model_not_found` with fallback). A cold catalog cache therefore derives no
   `:fast` variants at all.
+- **Reasoning efforts are route-safe.** `/v1/models` publishes the UNION of
+  effort levels across a model's provider routes; individual routes reject
+  levels they lack with 400 `unsupported_parameter` ("Supported values: ...").
+  `catalog.py` narrows `supported_reasoning_efforts` to the intersection of
+  the reasoning routes' lists from the public `/api/models` catalog
+  (`route_reasoning_efforts`), re-applied on every `/v1/models` refresh. So
+  "thinking off" is omitted where any route lacks `none`, and `xhigh`/`minimal`
+  clamp. Empty intersection or cold public catalog: keep the union. Hermes'
+  `/reasoning` menu does not consult the plugin, so users can still pick a
+  level; the plugin clamps what is sent.
 - **Carrier replay is catalog-gated.** `reasoning_content` is replayed on a
   route only where the catalog attests `reasoning_content_native`; otherwise
   it is stripped (always safe), and edited turns drop it with disclosure —
@@ -204,13 +219,13 @@ Hermes checkout discovery for tests: `HERMES_AGENT_ROOT`, then
 
 ## Environment
 
-Windows + PowerShell here. Use `python -m pytest` (not bare `pytest`) so the
-right interpreter resolves. Never print API keys; read `EXPLABS_API_KEY` from
+Windows + git-bash here. Use `py -3.14 -m pytest` (not bare `pytest` or
+Hermes' bundled `python`) so an interpreter with pytest resolves. Never print API keys; read `EXPLABS_API_KEY` from
 the environment in-process only.
 
 ## Related
 
-`kyoto-aircon/opencode-experientiallabs` integrates the same gateway into
+`kyoto-aircon/experientiallabs-opencode-provider` integrates the same gateway into
 OpenCode (TypeScript); the gateway API shapes and quirks documented there
 apply here too. `rarf/hermes-quota-plugin` has a quota-widget provider for
 Experiential Labs (see its `docs/add-provider.md`).
