@@ -100,7 +100,7 @@ def _settings_config(value):
     return {
         "plugins": {
             "entries": {
-                "hermes-experientiallabs": {"settings": {"responses_wire": value}}
+                "experientiallabs-hermes-provider": {"settings": {"responses_wire": value}}
             }
         }
     }
@@ -270,10 +270,10 @@ class TestFailOpen:
             {"plugins": None},
             {"plugins": "not-a-mapping"},
             {"plugins": {"entries": None}},
-            {"plugins": {"entries": {"hermes-experientiallabs": None}}},
-            {"plugins": {"entries": {"hermes-experientiallabs": {}}}},
-            {"plugins": {"entries": {"hermes-experientiallabs": {"settings": None}}}},
-            {"plugins": {"entries": {"hermes-experientiallabs": {"settings": []}}}},
+            {"plugins": {"entries": {"experientiallabs-hermes-provider": None}}},
+            {"plugins": {"entries": {"experientiallabs-hermes-provider": {}}}},
+            {"plugins": {"entries": {"experientiallabs-hermes-provider": {"settings": None}}}},
+            {"plugins": {"entries": {"experientiallabs-hermes-provider": {"settings": []}}}},
             {"plugins": {"entries": {"other-plugin": {"settings": {"responses_wire": True}}}}},
         ],
     )

@@ -14,7 +14,7 @@ Status: implemented, offline suite green, committed on this branch.
 - `responses_wire.py` (new module, stdlib-only at load):
   - `is_responses_family_slug(model)` — pure family rule (below).
   - `responses_wire_enabled()` — lazy fail-open settings read of
-    `plugins.entries.hermes-experientiallabs.settings.responses_wire`
+    `plugins.entries.experientiallabs-hermes-provider.settings.responses_wire`
     through `hermes_cli.config.load_config_readonly`, exactly the
     `account_usage.resolve_usage_settings` pattern. Only a literal `True`
     enables; missing config / malformed shapes / non-bool values / loader

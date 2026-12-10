@@ -5,7 +5,7 @@ response's ``text`` field becomes the transcript. Registered through Hermes' rea
 STT plugin seam (``PluginContext.register_transcription_provider`` /
 ``agent.transcription_provider.TranscriptionProvider``); selected with
 ``stt.provider: experientiallabs``. Uses the same ``EXPLABS_API_KEY`` as the
-``hermes-experientiallabs`` chat provider.
+``experientiallabs-hermes-provider`` chat provider.
 
 Self-contained: stdlib + the transcription provider contract at module load;
 ``httpx`` and Hermes config/secret helpers import lazily inside call paths.

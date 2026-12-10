@@ -385,7 +385,7 @@ class TestResolveUsageSettings:
             {
                 "plugins": {
                     "entries": {
-                        "hermes-experientiallabs": {
+                        "experientiallabs-hermes-provider": {
                             "settings": {
                                 "cost_api_base": "https://mirror.test/api/v1",
                                 "usage_timeout_s": 2.0,
@@ -407,14 +407,14 @@ class TestResolveUsageSettings:
 
     def test_defaults_without_settings_block(self, account_usage, monkeypatch):
         self._patch_config(
-            monkeypatch, {"plugins": {"entries": {"hermes-experientiallabs": {}}}}
+            monkeypatch, {"plugins": {"entries": {"experientiallabs-hermes-provider": {}}}}
         )
         assert account_usage.resolve_usage_settings() == self._defaults(account_usage)
 
     def test_defaults_when_settings_not_a_mapping(self, account_usage, monkeypatch):
         self._patch_config(
             monkeypatch,
-            {"plugins": {"entries": {"hermes-experientiallabs": {"settings": "junk"}}}},
+            {"plugins": {"entries": {"experientiallabs-hermes-provider": {"settings": "junk"}}}},
         )
         assert account_usage.resolve_usage_settings() == self._defaults(account_usage)
 
@@ -445,7 +445,7 @@ class TestResolveUsageSettings:
             {
                 "plugins": {
                     "entries": {
-                        "hermes-experientiallabs": {
+                        "experientiallabs-hermes-provider": {
                             "settings": {"usage_timeout_s": 1.5}
                         }
                     }
@@ -466,7 +466,7 @@ class TestResolveUsageSettings:
             {
                 "plugins": {
                     "entries": {
-                        "hermes-experientiallabs": {
+                        "experientiallabs-hermes-provider": {
                             "settings": {"cost_api_base": 42, "usage_timeout_s": "soon"}
                         }
                     }
@@ -482,7 +482,7 @@ class TestResolveUsageSettings:
             {
                 "plugins": {
                     "entries": {
-                        "hermes-experientiallabs": {
+                        "experientiallabs-hermes-provider": {
                             "settings": {"cost_api_base": [], "usage_timeout_s": 3.0}
                         }
                     }
@@ -626,7 +626,7 @@ class TestFetchHook:
             return {
                 "plugins": {
                     "entries": {
-                        "hermes-experientiallabs": {
+                        "experientiallabs-hermes-provider": {
                             "settings": {
                                 "cost_api_base": "https://mirror.test/api/v1",
                                 "usage_timeout_s": 2.5,

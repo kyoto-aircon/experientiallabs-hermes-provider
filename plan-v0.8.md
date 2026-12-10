@@ -7,7 +7,7 @@ ideas, not in scope here.
 ## Ground rules (every workstream)
 
 - Work ONLY in the assigned worktree. Never edit
-  `~/.hermes/plugins/hermes-experientiallabs` (the live install), never
+  `~/.hermes/plugins/experientiallabs-hermes-provider` (the live install), never
   change `~/.hermes` config, never restart the gateway, never push.
 - Follow `AGENTS.md`: fail open, money is `Decimal`, pure builders, lazy
   imports (stdlib only at module load), offline tests by default
@@ -177,7 +177,7 @@ one release commit, push, CI watch.
 ## Future ideas (ecosystem — NOT in this plan)
 
 - Submit to the official Hermes plugin catalog (community tier) + tag
-  releases; README's `hermes plugins install hermes-experientiallabs`
+  releases; README's `hermes plugins install experientiallabs-hermes-provider`
   line is aspirational until then.
 - Contribute an Experiential Labs provider to `rarf/hermes-quota-plugin`
   (its `docs/add-provider.md`) for the desktop quota widget.

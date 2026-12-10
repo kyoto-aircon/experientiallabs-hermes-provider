@@ -1,6 +1,6 @@
 # Experiential Labs provider for Hermes Agent
 
-[![tests](https://github.com/kyoto-aircon/hermes-experientiallabs/actions/workflows/ci.yml/badge.svg)](https://github.com/kyoto-aircon/hermes-experientiallabs/actions/workflows/ci.yml)
+[![tests](https://github.com/kyoto-aircon/experientiallabs-hermes-provider/actions/workflows/ci.yml/badge.svg)](https://github.com/kyoto-aircon/experientiallabs-hermes-provider/actions/workflows/ci.yml)
 
 Adds [experientiallabs.ai](https://experientiallabs.ai) — an OpenAI-compatible
 multi-model gateway (~900 models) — as a first-class provider in
@@ -29,13 +29,30 @@ STT on the same key.
 ## Install
 
 ```bash
-hermes plugins install hermes-experientiallabs   # official Hermes plugin catalog (community tier)
+hermes plugins install experientiallabs-hermes-provider   # official Hermes plugin catalog (community tier)
 # or install straight from the repo:
-hermes plugins install https://github.com/kyoto-aircon/hermes-experientiallabs
+hermes plugins install https://github.com/kyoto-aircon/experientiallabs-hermes-provider
 ```
 
-Or drop this directory into `$HERMES_HOME/plugins/hermes-experientiallabs/`
+Or drop this directory into `$HERMES_HOME/plugins/experientiallabs-hermes-provider/`
 (the manifest declares `kind: model-provider`, so provider discovery finds it).
+
+### Migrating from hermes-experientiallabs
+
+Since 0.9.0 the plugin is named `experientiallabs-hermes-provider` (it used to
+be `hermes-experientiallabs`). The provider id (`experientiallabs`) and env
+vars (`EXPLABS_API_KEY`, `EXPLABS_BASE_URL`) are unchanged, so keys and
+`experientiallabs:<slug>` model settings keep working. To switch:
+
+```bash
+hermes plugins uninstall hermes-experientiallabs
+hermes plugins install experientiallabs-hermes-provider
+```
+
+Then move any settings in `config.yaml` from
+`plugins.entries.hermes-experientiallabs` to
+`plugins.entries.experientiallabs-hermes-provider` (the old key is no longer
+read).
 
 Then add your key:
 
@@ -98,7 +115,7 @@ these in `config.yaml` there.
 | **Usage fetch timeout (seconds)** | float | `4.0` | **Advanced** — per-request timeout for the two `/usage` GETs. Hermes allows the usage hook 10s total, so values above `4.5` are clamped. |
 | **Native Responses wire (OpenAI models)** | bool | `false` | **Advanced** — route OpenAI-family chat models (`gpt-*`, `chatgpt-*`) through the gateway's native `/v1/responses` endpoint, enabling encrypted reasoning replay on OpenAI lanes. Every other model stays on Chat Completions. Needs a Hermes core with per-model wire routing (newer than `v0.21.6`); older cores never consult it. |
 
-These live under `plugins.entries.hermes-experientiallabs.settings` in
+These live under `plugins.entries.experientiallabs-hermes-provider.settings` in
 `config.yaml` if you prefer editing files directly. The key and base URL are
 read from `.env` at process start (so they apply after a Hermes restart); the
 two knobs are read on each `/usage` call.

@@ -8,7 +8,7 @@
 # Hermes Agent dependency.
 
 [project]
-name = "hermes-experientiallabs"
+name = "experientiallabs-hermes-provider"
 version = "0.8.0"
 description = "Experiential Labs (experientiallabs.ai) model provider for Hermes Agent"
 requires-python = ">=3.11"

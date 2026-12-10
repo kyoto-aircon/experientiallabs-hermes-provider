@@ -2,7 +2,7 @@
 
 Serves ``POST /v1/images/generations`` (text-to-image) and ``POST /v1/images/edits``
 (multipart ``image``, optional ``mask``) on the Experiential Labs gateway with the
-same ``EXPLABS_API_KEY`` the ``hermes-experientiallabs`` chat provider uses. Only
+same ``EXPLABS_API_KEY`` the ``experientiallabs-hermes-provider`` chat provider uses. Only
 models whose public catalog ``output_modalities`` include ``image`` are offered;
 the picker list comes from the keyless ``GET /api/models?limit=1000`` catalog and
 fails open to a curated snapshot when the gateway is unreachable.

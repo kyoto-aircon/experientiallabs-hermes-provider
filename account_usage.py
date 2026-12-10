@@ -41,7 +41,7 @@ _HTTP_TIMEOUT_S = 4.0
 _MAX_TIMEOUT_S = 4.5
 # Manifest name (plugin.yaml ``name``): optional settings live under
 # ``plugins.entries.<id>.settings`` in config.yaml.
-_PLUGIN_ID = "hermes-experientiallabs"
+_PLUGIN_ID = "experientiallabs-hermes-provider"
 
 _MISSING = object()
 _ZERO = Decimal("0")
@@ -245,7 +245,7 @@ def _usage_timeout(value: Any) -> float:
 def resolve_usage_settings() -> tuple[str, str, float]:
     """``(credits_url, key_url, timeout)`` for the fetch, fail-open.
 
-    Reads ``plugins.entries.hermes-experientiallabs.settings`` — the values
+    Reads ``plugins.entries.experientiallabs-hermes-provider.settings`` — the values
     saved by the Desktop/TUI plugin settings pages — through Hermes' readonly
     config loader. The import is lazy (module load stays stdlib-only) and any
     failure falls back to the built-in defaults: the usage hook must fail

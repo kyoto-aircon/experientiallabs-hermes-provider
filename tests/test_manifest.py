@@ -36,7 +36,7 @@ def responses_wire(plugin):
 
 class TestManifestFields:
     def test_identity(self, manifest):
-        assert manifest.name == "hermes-experientiallabs"
+        assert manifest.name == "experientiallabs-hermes-provider"
         assert manifest.kind == "model-provider"
         assert manifest.version == "0.8.0"
         assert manifest.description
@@ -44,7 +44,7 @@ class TestManifestFields:
 
     def test_public_metadata(self, manifest):
         assert manifest.license == "MIT"
-        assert manifest.homepage == "https://github.com/kyoto-aircon/hermes-experientiallabs"
+        assert manifest.homepage == "https://github.com/kyoto-aircon/experientiallabs-hermes-provider"
         assert manifest.tags == ["experientiallabs", "model-provider", "openai-compatible"]
 
     def test_requires_hermes_floor_is_settings_ui_release(self, manifest):
@@ -152,7 +152,7 @@ class TestConfigSchema:
             manifest.name, manifest.config_schema, {"usage_timeout_s": "not-a-float"}
         )
         assert warnings == [
-            "plugins.entries.hermes-experientiallabs.settings.usage_timeout_s "
+            "plugins.entries.experientiallabs-hermes-provider.settings.usage_timeout_s "
             "should be float (got str)"
         ]
 
@@ -164,7 +164,7 @@ class TestConfigSchema:
             manifest.name, manifest.config_schema, {"cost_api_base": {"not": "a str"}}
         )
         assert warnings == [
-            "plugins.entries.hermes-experientiallabs.settings.cost_api_base "
+            "plugins.entries.experientiallabs-hermes-provider.settings.cost_api_base "
             "should be str (got dict)"
         ]
 
@@ -177,14 +177,14 @@ class TestConfigSchema:
             manifest.name, manifest.config_schema, {"responses_wire": "yes"}
         )
         assert warnings == [
-            "plugins.entries.hermes-experientiallabs.settings.responses_wire "
+            "plugins.entries.experientiallabs-hermes-provider.settings.responses_wire "
             "should be bool (got str)"
         ]
         warnings = validate_config_schema(
             manifest.name, manifest.config_schema, {"responses_wire": 1}
         )
         assert warnings == [
-            "plugins.entries.hermes-experientiallabs.settings.responses_wire "
+            "plugins.entries.experientiallabs-hermes-provider.settings.responses_wire "
             "should be bool (got int)"
         ]
 

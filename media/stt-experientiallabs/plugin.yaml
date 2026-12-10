@@ -1,6 +1,6 @@
 name: stt-experientiallabs
 version: 0.1.0
-description: "Experiential Labs speech-to-text backend. OpenAI Audio API shape: POST /v1/audio/transcriptions (multipart file). Serves catalog-attested audio-input models (whisper-1 default, gpt-4o-mini-transcribe, gpt-4o-transcribe) with the same EXPLABS_API_KEY as the hermes-experientiallabs chat provider."
+description: "Experiential Labs speech-to-text backend. OpenAI Audio API shape: POST /v1/audio/transcriptions (multipart file). Serves catalog-attested audio-input models (whisper-1 default, gpt-4o-mini-transcribe, gpt-4o-transcribe) with the same EXPLABS_API_KEY as the experientiallabs-hermes-provider chat provider."
 author: Experiential Labs community
 kind: backend
 requires_env:

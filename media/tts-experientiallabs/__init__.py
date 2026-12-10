@@ -4,7 +4,7 @@
 them to the tool's ``output_path``. Registered through Hermes' real TTS plugin
 seam (``PluginContext.register_tts_provider`` / ``agent.tts_provider.TTSProvider``);
 selected with ``tts.provider: experientiallabs``. Uses the same ``EXPLABS_API_KEY``
-as the ``hermes-experientiallabs`` chat provider.
+as the ``experientiallabs-hermes-provider`` chat provider.
 
 Self-contained: stdlib + the TTS provider contract at module load; ``httpx`` and
 Hermes config/secret helpers import lazily inside call paths. ``synthesize``

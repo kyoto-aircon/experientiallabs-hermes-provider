@@ -56,7 +56,7 @@ else:  # pragma: no cover - only when imported without package context
     from catalog import base_model_slug
 
 #: ``config_schema`` key in plugin.yaml; lives under
-#: ``plugins.entries.hermes-experientiallabs.settings`` in config.yaml.
+#: ``plugins.entries.experientiallabs-hermes-provider.settings`` in config.yaml.
 RESPONSES_WIRE_SETTING = "responses_wire"
 #: Fail-open default: the chat wire. Must match plugin.yaml's default.
 _DEFAULT_RESPONSES_WIRE = False
@@ -95,7 +95,7 @@ def is_responses_family_slug(model: str | None) -> bool:
 def responses_wire_enabled() -> bool:
     """The ``responses_wire`` knob, read lazily and fail-open (default OFF).
 
-    Reads ``plugins.entries.hermes-experientiallabs.settings`` through
+    Reads ``plugins.entries.experientiallabs-hermes-provider.settings`` through
     Hermes' readonly config loader — the same pattern as
     ``account_usage.resolve_usage_settings``. Only a literal ``True``
     enables the wire; a missing config, a malformed settings block, or a

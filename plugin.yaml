@@ -1,10 +1,10 @@
-name: hermes-experientiallabs
+name: experientiallabs-hermes-provider
 kind: model-provider
 version: 0.8.0
 description: Experiential Labs — OpenAI-compatible multi-model gateway
 author: Spheraz
 license: MIT
-homepage: https://github.com/kyoto-aircon/hermes-experientiallabs
+homepage: https://github.com/kyoto-aircon/experientiallabs-hermes-provider
 tags: [experientiallabs, model-provider, openai-compatible]
 requires_hermes: ">=0.21.6"
 # Credentials are not settings. Hermes' native Settings → Providers → API keys
