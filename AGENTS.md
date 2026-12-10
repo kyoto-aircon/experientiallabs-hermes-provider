@@ -28,9 +28,9 @@ key but are installed separately.
   `fetch_account_usage`, `invalidate_catalog_cache`,
   `classify_experientiallabs_api_error`, the picker hooks (`picker_catalog`,
   `static_models`, `picker_after`/`registry_after`), per-model wire selection
-  (`api_mode_for_model`), carrier replay (`replay_message_carriers`), and the
-  guarded post-floor fields (`message_carrier_text`,
-  `responses_native_compaction`) applied through `_OPTIONAL_PROFILE_FIELDS`.
+  (`api_mode_for_model`), carrier replay for 0.8.x-persisted records
+  (`replay_message_carriers`), and the guarded post-floor field
+  (`responses_native_compaction`) applied through `_OPTIONAL_PROFILE_FIELDS`.
 - `catalog.py` — live `/v1/models` + keyless `/api/models` metadata layer:
   filters non-chat/non-tool models, parses context windows (`max_input_tokens`
   preferred over raw `context_window`), `max_output_tokens`, `supports_tools`,
@@ -58,9 +58,8 @@ key but are installed separately.
 - `sampling.py` — `resolve_temperature_override(entry, caller_temperature,
   *, reasoning_disabled)`: pinned routes get their pin, ranged routes a clamped
   value, `supports_temperature: false` routes the field omitted entirely.
-- `carriers.py` — preserved-thinking carrier: `reasoning_carrier_declaration`,
-  pure `replay_decision`, and `install_generic_carrier_fallback()` which keeps
-  non-declaring routes byte-identical to core's generic replay table.
+- `carriers.py` — pure `replay_decision` for reasoning records persisted by
+  0.8.x sessions. The plugin declares no global carrier (see Rules).
 - `retry_hints.py` — turns gateway rate-limit headers/bodies into the reset
   hint Hermes shows on a 429 verdict.
 - `responses_wire.py` — `api_mode_for_responses_wire`: routes OpenAI-family
@@ -166,12 +165,12 @@ manager's `installs/<key>/environments/<id>/workspace` recorded in
   clamp. Empty intersection or cold public catalog: keep the union. Hermes'
   `/reasoning` menu does not consult the plugin, so users can still pick a
   level; the plugin clamps what is sent.
-- **Carrier replay is catalog-gated.** `reasoning_content` is replayed on a
-  route only where the catalog attests `reasoning_content_native`; otherwise
-  it is stripped (always safe), and edited turns drop it with disclosure —
-  never a 400. The declaration must stay suppressed inside the plugin host
-  process (`HERMES_PLUGIN_HOST_PROCESS`), where
-  `install_generic_carrier_fallback()` cannot run.
+- **No global carrier declaration, no core patches.** Core reads
+  `message_carrier_text` from every registered profile and strips that key
+  from ALL providers' messages, so declaring it broke other routes and needed
+  a `_shape` monkeypatch, which catalog rule 9 forbids. Fresh turns use core's
+  default replay; `replay_message_carriers` only catalog-gates 0.8.x-persisted
+  records. `hermes plugins validate .` must pass (`no core override`).
 - **Version sync.** Bump `plugin.yaml` `version` and `pyproject.toml`
   `[project]` version together; `test_manifest.py` cross-checks both (and
   that manifest defaults match the module constants).
