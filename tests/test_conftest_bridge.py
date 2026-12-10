@@ -84,3 +84,31 @@ def test_in_tree_venv_still_discovered(tmp_path):
     found = [str(p) for p in conftest._venv_site_packages(hermes_root)]
 
     assert str(site) in found
+
+def test_pm_workspace_sibling_venv_discovered(tmp_path):
+    # HERMES_AGENT_ROOT pointed at a plugin-manager workspace:
+    # environments/<id>/{workspace,venv}.
+    hermes_root = tmp_path / "workspace"
+    hermes_root.mkdir()
+    site = tmp_path / "venv" / "Lib" / "site-packages"
+    site.mkdir(parents=True)
+
+    found = [str(p) for p in conftest._venv_site_packages(hermes_root)]
+
+    assert str(site) in found
+
+
+def test_pm_workspace_is_a_candidate_root(tmp_path, monkeypatch):
+    hermes_home = tmp_path / "hermes"
+    venv = hermes_home / "installs" / "k" / "environments" / "e" / "venv"
+    venv.mkdir(parents=True)
+    (hermes_home / "installs" / "k" / "facts.json").write_text(
+        json.dumps({"packages": {"venv": {"environment": str(venv)}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("HERMES_AGENT_ROOT", raising=False)
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+
+    roots = [str(p) for p in conftest._candidate_hermes_roots()]
+
+    assert str(venv.parent / "workspace") in roots

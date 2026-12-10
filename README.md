@@ -184,14 +184,25 @@ itself.
 ## Development
 
 ```bash
-python -m pytest
+python -m pytest            # any Python matching Hermes' version, with pytest
+hermes plugins validate .
 hermes plugins doctor .
 ```
 
 The tests import the real Hermes `providers` package, so they auto-detect a
-standard `hermes-agent` install (and bridge its venv's pure-Python deps when
-pytest runs under a different interpreter). Set `HERMES_AGENT_ROOT` if your
-checkout lives elsewhere.
+Hermes install — `HERMES_AGENT_ROOT`, then `<hermes home>/hermes-agent`, then
+the plugin manager's `installs/<key>/environments/<id>/workspace` (recorded in
+`installs/<key>/facts.json`) — and append its venv's site-packages for Hermes'
+own deps. Hermes' venv does not ship pytest, so run pytest from another
+interpreter of the same Python version. On Windows the `python` on PATH may be
+Hermes' bundled one (no pytest); use the launcher instead:
+
+```bash
+py -3.14 -m pip install pytest     # once
+py -3.14 -m pytest
+# checkout somewhere unusual:
+HERMES_AGENT_ROOT="C:/path/to/hermes-agent" py -3.14 -m pytest
+```
 
 CI runs the same suite on every push and pull request by shallow-cloning the
 `v0.21.6` release of `NousResearch/hermes-agent` (the floor `requires_hermes`
