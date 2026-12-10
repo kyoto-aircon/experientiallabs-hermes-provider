@@ -1,6 +1,6 @@
 name: experientiallabs-hermes-provider
 kind: model-provider
-version: 0.8.0
+version: 0.9.0
 description: Experiential Labs — OpenAI-compatible multi-model gateway
 author: Spheraz
 license: MIT

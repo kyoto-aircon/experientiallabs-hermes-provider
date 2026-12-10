@@ -38,7 +38,7 @@ class TestManifestFields:
     def test_identity(self, manifest):
         assert manifest.name == "experientiallabs-hermes-provider"
         assert manifest.kind == "model-provider"
-        assert manifest.version == "0.8.0"
+        assert manifest.version == "0.9.0"
         assert manifest.description
         assert manifest.author == "Spheraz"
 
