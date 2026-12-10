@@ -291,14 +291,7 @@ def parse_v1_model_item(item: Any) -> dict[str, Any] | None:
 
     raw_efforts = item.get("supported_reasoning_efforts")
     if isinstance(raw_efforts, list):
-        cleaned: list[str] = []
-        seen: set[str] = set()
-        for raw_eff in raw_efforts:
-            eff = str(raw_eff or "").strip().lower()
-            if eff in _KNOWN_WIRE_EFFORT_SET and eff not in seen:
-                seen.add(eff)
-                cleaned.append(eff)
-        entry["supported_reasoning_efforts"] = cleaned
+        entry["supported_reasoning_efforts"] = _clean_efforts(raw_efforts)
 
     def_eff = str(item.get("reasoning_effort") or "").strip().lower()
     if def_eff in _KNOWN_WIRE_EFFORT_SET:
@@ -374,6 +367,61 @@ def parse_public_model_detail_context(payload: Any) -> int | None:
     )
 
 
+def _clean_efforts(raw: Any) -> list[str]:
+    """Normalise a raw effort list to known wire levels, order kept, deduped."""
+    cleaned: list[str] = []
+    if not isinstance(raw, list):
+        return cleaned
+    for raw_eff in raw:
+        eff = str(raw_eff or "").strip().lower()
+        if eff in _KNOWN_WIRE_EFFORT_SET and eff not in cleaned:
+            cleaned.append(eff)
+    return cleaned
+
+
+def _route_safe_reasoning_efforts(providers: Any) -> list[str]:
+    """Ordered intersection of ``supported_reasoning_efforts`` across the
+    reasoning-capable provider routes of one public-catalog row.
+
+    ``/v1/models`` publishes the UNION across a model's routes, but the gateway
+    may serve any of them, and a route 400s on a level it lacks (gpt-5-nano:
+    azure_openai takes minimal..high, experiential_cloud none..xhigh). Only the
+    intersection is safe to send. Routes that do not reason, or publish no
+    vocabulary, do not constrain it. ``[]`` means "no usable signal" — callers
+    keep the ``/v1/models`` list.
+    """
+    if not isinstance(providers, list):
+        return []
+    common: list[str] | None = None
+    for route in providers:
+        if not isinstance(route, dict):
+            continue
+        caps = route.get("capabilities")
+        if not isinstance(caps, dict) or caps.get("supports_reasoning") is False:
+            continue
+        efforts = _clean_efforts(caps.get("supported_reasoning_efforts"))
+        if not efforts:
+            continue
+        common = efforts if common is None else [e for e in common if e in efforts]
+    return common or []
+
+
+def narrow_to_route_efforts(entry: dict[str, Any]) -> None:
+    """Narrow ``entry["supported_reasoning_efforts"]`` (the ``/v1/models``
+    union) to the public catalog's route-safe set, in place.
+
+    No-op when either list is missing or the intersection is empty (fail open
+    to current behaviour rather than advertise no levels at all).
+    """
+    route = entry.get("route_reasoning_efforts")
+    efforts = entry.get("supported_reasoning_efforts")
+    if not isinstance(route, list) or not route or not isinstance(efforts, list):
+        return
+    narrowed = [e for e in efforts if e in route]
+    if narrowed:
+        entry["supported_reasoning_efforts"] = narrowed
+
+
 def parse_public_catalog_meta(payload: Any) -> dict[str, dict[str, Any]]:
     """Extract per-slug vision/modalities, ``max_input_tokens``, and maker from
     ``GET /api/models`` (keyless public catalog).
@@ -423,6 +471,9 @@ def parse_public_catalog_meta(payload: Any) -> dict[str, dict[str, Any]]:
                 patch["supports_tools"] = params["tools"]
             if isinstance(params.get("reasoning"), bool):
                 patch["supports_reasoning"] = params["reasoning"]
+        route_efforts = _route_safe_reasoning_efforts(row.get("providers"))
+        if route_efforts:
+            patch["route_reasoning_efforts"] = route_efforts
         if patch:
             meta[slug] = patch
     return meta
@@ -462,6 +513,8 @@ def merge_public_meta_into_entries(
                 entry["supports_tools"] = patch["supports_tools"]
             if "supports_reasoning" in patch:
                 entry["supports_reasoning"] = patch["supports_reasoning"]
+            if "route_reasoning_efforts" in patch:
+                entry["route_reasoning_efforts"] = list(patch["route_reasoning_efforts"])
             merged[slug] = entry
             continue
         if "supports_vision" in patch:
@@ -478,6 +531,11 @@ def merge_public_meta_into_entries(
             cur["context_window"] = patch["context_window"]
         if "max_output_tokens" in patch and "max_output_tokens" not in cur:
             cur["max_output_tokens"] = patch["max_output_tokens"]
+        if "route_reasoning_efforts" in patch:
+            # /v1/models efforts are the union across routes; narrow to the
+            # levels every reasoning route accepts so none/xhigh never 400.
+            cur["route_reasoning_efforts"] = list(patch["route_reasoning_efforts"])
+            narrow_to_route_efforts(cur)
     return merged
 
 
@@ -962,9 +1020,16 @@ def seed_catalog_from_v1_items(
                 prev = existing.get(slug)
                 if not isinstance(prev, dict):
                     continue
-                for carry in ("supports_vision", "input_modalities", "model_family"):
+                for carry in (
+                    "supports_vision",
+                    "input_modalities",
+                    "model_family",
+                    "route_reasoning_efforts",
+                ):
                     if carry in prev and carry not in new_entry:
                         new_entry[carry] = prev[carry]
+                # A v1 refresh brings the cross-route union back; re-narrow.
+                narrow_to_route_efforts(new_entry)
                 prev_ctx = _to_positive_int(prev.get("context_window"))
                 new_ctx = _to_positive_int(new_entry.get("context_window"))
                 if prev_ctx and new_ctx and prev_ctx < new_ctx and "input_modalities" in prev:

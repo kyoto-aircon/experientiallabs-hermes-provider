@@ -348,3 +348,27 @@ class TestGatewayErrorCodes:
             },
         )
         assert verdict == {"reason": "reasoning_mandatory", "retryable": True}
+
+    @pytest.mark.parametrize("level", ["none", "xhigh"])
+    def test_route_rejected_effort_level_maps_to_reasoning_mandatory(self, plugin, level):
+        # Live 400 from gpt-5-nano's azure_openai route (2026-12-10): the
+        # level is valid on a sibling route, not this one. Core's recovery
+        # steps to a listed level or drops the field and retries.
+        message = (
+            f"The effort parameter value '{level}' is not supported by this model "
+            "route. Supported values: 'minimal', 'low', 'medium', 'high'."
+        )
+        verdict = plugin.classify_experientiallabs_api_error(
+            None,
+            status_code=400,
+            message=message.lower(),
+            body={
+                "error": {
+                    "message": message,
+                    "type": "invalid_request_error",
+                    "param": "reasoning_effort",
+                    "code": "unsupported_parameter",
+                }
+            },
+        )
+        assert verdict == {"reason": "reasoning_mandatory", "retryable": True}

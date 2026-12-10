@@ -201,7 +201,11 @@ _SERVER_502_CODES = frozenset({"all_routes_failed", "backend_unavailable"})
 _OVERLOADED_503_CODES = frozenset(
     {"unavailable_route", "gateway_unavailable", "gateway_draining"}
 )
-_REASONING_DISABLE_MARKERS = ("none", "mandatory", "cannot", "disable")
+# "supported values": a route rejecting an effort level its sibling routes
+# accept ("The effort parameter value 'xhigh' is not supported by this model
+# route. Supported values: 'minimal', ..."). Core already recovers it from the
+# ``param``; this keeps the verdict explicit if core's matching drifts.
+_REASONING_DISABLE_MARKERS = ("none", "mandatory", "cannot", "disable", "supported values")
 
 
 def _is_explabs_url(base_url: str | None) -> bool:
