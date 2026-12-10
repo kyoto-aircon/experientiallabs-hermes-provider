@@ -45,11 +45,7 @@ from providers.base import ProviderProfile
 # imports this file without package context; fall back to a flat import then.
 if __package__:
     from .account_usage import fetch_experientiallabs_account_usage
-    from .carriers import (
-        install_generic_carrier_fallback,
-        reasoning_carrier_declaration,
-        replay_decision,
-    )
+    from .carriers import replay_decision
     from .catalog import (
         CatalogCapabilitiesView,
         _FREE_ALLOWANCE_NOTE,
@@ -77,11 +73,7 @@ if __package__:
     from .sampling import resolve_temperature_override
 else:  # pragma: no cover - only when imported without package context
     from account_usage import fetch_experientiallabs_account_usage
-    from carriers import (
-        install_generic_carrier_fallback,
-        reasoning_carrier_declaration,
-        replay_decision,
-    )
+    from carriers import replay_decision
     from catalog import (
         CatalogCapabilitiesView,
         _FREE_ALLOWANCE_NOTE,
@@ -625,13 +617,17 @@ class ExperientialLabsProfile(ProviderProfile):
     def replay_message_carriers(
         self, values: dict[str, Any], *, model: str | None, base_url: str
     ) -> Any:
-        """Replay the captured ``reasoning_content`` carrier on native lanes only.
+        """Replay a persisted ``reasoning_content`` carrier on native lanes only.
 
-        Gateway contract: on a tool turn of a preserved-thinking lane the
-        ``reasoning_content`` is an opaque carrier — replaying it verbatim on
-        that same assistant turn keeps the model's thinking across the tool
-        call; stripping is always safe. Core asks once per (model, base_url,
-        key set) and memoizes dict answers, so the decision is catalog-gated:
+        Core asks this only for keys of a private ``hermes.native_assistant``
+        record — rows persisted by 0.8.x, which declared ``message_carrier_text``.
+        The plugin no longer declares that GLOBAL field (it stripped other
+        providers' reasoning), so fresh turns ride core's generic reasoning
+        replay instead. Gateway contract: on a tool turn of a preserved-thinking
+        lane the ``reasoning_content`` is an opaque carrier — replaying it
+        verbatim on that same assistant turn keeps the model's thinking across
+        the tool call; stripping is always safe. Core asks once per (model,
+        base_url, key set) and memoizes dict answers, so the decision is catalog-gated:
         replay only when the cached ``/v1/models`` entry attests
         ``reasoning_content_native``. Cold cache / unknown model: send nothing
         and return ``None`` (non-dict) so core keeps asking per message and
@@ -726,12 +722,6 @@ _OPTIONAL_PROFILE_FIELDS: dict[str, Any] = {
     "catalog_aliases": True,
     "setup_reasoning_efforts": _setup_reasoning_efforts,
     "replays_tool_call_signatures": True,
-    # W2 preserved-thinking carrier (post-floor field). Declared in-process
-    # only: inside the plugin host (plugins.isolation: host) the field would
-    # cross into the agent as proxy data while the generic-replay fallback
-    # could not run there, stripping reasoning_content off other providers'
-    # wires. Empty string = undeclared. See carriers.py.
-    "message_carrier_text": reasoning_carrier_declaration(),
     # Picker UX: provider-owned catalog source (cache-first, force_refresh
     # runs the live fetch), the curated static row, and deliberate placement
     # right after OpenRouter in the picker table and the auth registry.
@@ -774,9 +764,3 @@ experientiallabs = ExperientialLabsProfile(
 )
 
 register_provider(experientiallabs)
-
-# W2: the carrier declaration above makes reasoning_content a GLOBAL carrier
-# key; keep routes whose profiles do not override replay_message_carriers
-# byte-identical to the generic reasoning-replay table (must-echo DeepSeek
-# et al.). No-op on floor Hermes / inside the plugin host. See carriers.py.
-install_generic_carrier_fallback()

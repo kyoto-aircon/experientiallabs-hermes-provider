@@ -267,30 +267,27 @@ class TestProfileHook:
         assert profile.replay_message_carriers({RC: BLOB}, model="hy4", base_url=EXPLABS_URL) == {}
 
 
-class TestCaptureContract:
-    def test_declaration_is_active_in_process(self, profile, carriers):
+class TestNoGlobalDeclaration:
+    """The plugin must not declare ``message_carrier_text``: core makes it a
+    GLOBAL carrier key that strips ``reasoning_content`` off every provider."""
+
+    def test_profile_declares_no_message_carrier(self, profile):
         from agent.reasoning_carriers import declared_carrier_keys
 
-        assert profile.message_carrier_text == RC
-        assert RC in declared_carrier_keys()[1]
-        assert carriers.install_generic_carrier_fallback() is True
+        assert getattr(profile, "message_carrier_text", "") == ""
+        assert getattr(profile, "message_carrier_opaque", "") == ""
+        opaque, text = declared_carrier_keys()
+        assert RC not in opaque and RC not in text
 
-    def test_carrier_record_captures_reasoning_content(self, profile):
+    def test_fresh_capture_makes_no_private_record(self, profile):
         from agent.reasoning_carriers import carrier_record
 
-        msg = SimpleNamespace(content="", reasoning_content=BLOB)
-        assert carrier_record(msg) == {"type": CARRIER_TYPE, RC: BLOB}
-        # Normalized responses park unknown SDK fields in provider_data.
-        normalized = SimpleNamespace(provider_data={RC: BLOB})
-        assert carrier_record(normalized) == {"type": CARRIER_TYPE, RC: BLOB}
-        assert carrier_record(SimpleNamespace(content="plain")) is None
+        # reasoning_content stays core's generic reasoning field.
+        assert carrier_record(SimpleNamespace(content="", reasoning_content=BLOB)) is None
 
-    def test_host_process_omits_declaration(self, carriers, monkeypatch):
-        monkeypatch.setenv("HERMES_PLUGIN_HOST_PROCESS", "1")
-        assert carriers.in_plugin_host_process() is True
-        assert carriers.reasoning_carrier_declaration() == ""
-        # No declaration -> no fallback install (hosted installs keep generic behaviour).
-        assert carriers.install_generic_carrier_fallback() is False
+    def test_no_core_patch_helpers_remain(self, carriers):
+        for name in ("install_generic_carrier_fallback", "reasoning_carrier_declaration"):
+            assert not hasattr(carriers, name)
 
 
 class TestShapeWireCarriers:
@@ -377,61 +374,106 @@ class TestShapeWireCarriers:
         assert wire[2] is not history[2]  # the carrier turn was reshaped
 
 
+# Routes of OTHER providers whose replay bytes must match core without this
+# plugin: must-echo DeepSeek/Kimi, strict schema, unclaimed remote, local.
+_FOREIGN_ROUTES = [
+    ("deepseek", "deepseek-chat", "https://api.deepseek.com/v1"),
+    ("kimi-coding", "kimi-k2", "https://api.kimi.com/coding/v1"),
+    ("mistral", "mistral-large-latest", "https://api.mistral.ai/v1"),
+    ("openrouter", "deepseek/deepseek-r1", "https://openrouter.ai/api/v1"),
+    ("custom", "some-model", "https://unknown-gateway.example/v1"),
+    ("custom", "local-model", "http://127.0.0.1:8080/v1"),
+]
+
+
+def _replay_wire(messages, *, provider, model, base_url):
+    """Core's full chat-completions reasoning replay for one route: generic
+    policy per assistant turn, then carrier shaping (the transport order)."""
+    from agent.message_sanitization import apply_reasoning_content_policy, reasoning_replay_route
+    from agent.reasoning_carriers import shape_wire_carriers
+
+    route = reasoning_replay_route("chat_completions", provider, model, base_url)
+    api = []
+    for msg in messages:
+        api_msg = copy.deepcopy(msg)
+        if isinstance(msg, dict):
+            apply_reasoning_content_policy(msg, api_msg, *route)
+        api.append(api_msg)
+    return shape_wire_carriers(api, model=model, base_url=base_url)
+
+
 class TestCrossProviderSafety:
-    """The global declaration must not regress routes that do not override
-    replay_message_carriers (must-echo DeepSeek above all)."""
+    """Other providers' replay is byte-identical to core without this plugin."""
+
+    @pytest.mark.parametrize("record", [False, True], ids=["live", "persisted-record"])
+    @pytest.mark.parametrize("provider,model,base_url", _FOREIGN_ROUTES)
+    def test_foreign_route_matches_core_without_plugin(
+        self, profile, monkeypatch, provider, model, base_url, record
+    ):
+        import providers
+
+        history = _history(_tool_turn(record=record))
+        with_plugin = _replay_wire(history, provider=provider, model=model, base_url=base_url)
+
+        registered = providers.list_providers
+        monkeypatch.setattr(
+            providers,
+            "list_providers",
+            lambda: [p for p in registered() if getattr(p, "name", "") != "experientiallabs"],
+        )
+        without_plugin = _replay_wire(history, provider=provider, model=model, base_url=base_url)
+        assert with_plugin == without_plugin
 
     def test_deepseek_must_echo_keeps_reasoning_content(self, profile):
         history = _history(_tool_turn(record=False))
-        assistant = _wire_assistant(
-            history, model="deepseek-chat", base_url="https://api.deepseek.com/v1"
+        wire = _replay_wire(
+            history, provider="deepseek", model="deepseek-chat", base_url="https://api.deepseek.com/v1"
         )
-        assert assistant[RC] == BLOB
+        assert wire[2][RC] == BLOB
 
-    def test_deepseek_record_only_row_keeps_reasoning_content(self, profile):
-        history = _history(_tool_turn(top_level=False))
-        assistant = _wire_assistant(
-            history, model="deepseek-chat", base_url="https://api.deepseek.com/v1"
-        )
-        assert assistant[RC] == BLOB
-        assert "reasoning_details" not in assistant
-
-    def test_strict_schema_route_still_strips(self, profile):
-        history = _history(_tool_turn(record=False))
-        assistant = _wire_assistant(
-            history, model="mistral-large-latest", base_url="https://api.mistral.ai/v1"
-        )
-        assert RC not in assistant
-
-    def test_unclaimed_custom_route_keeps_default_carrier(self, profile):
-        history = _history(_tool_turn(record=False))
-        assistant = _wire_assistant(
-            history, model="some-model", base_url="https://unknown-gateway.example/v1"
-        )
-        assert assistant[RC] == BLOB
-
-    def test_local_endpoint_keeps_default_carrier(self, profile):
-        history = _history(_tool_turn(record=False))
-        assistant = _wire_assistant(
-            history, model="local-model", base_url="http://127.0.0.1:8080/v1"
-        )
-        assert assistant[RC] == BLOB
-
-    def test_fallback_never_overrides_our_gated_decision(self, profile, catalog):
+    def test_record_gate_still_wins_on_our_route(self, profile, catalog):
         catalog.seed_catalog_from_v1_items(
             [_v1_row("w2-gated-shape", reasoning_content_native=False)], save_disk=False
         )
         history = _history(_tool_turn())
         assistant = _wire_assistant(history, model="w2-gated-shape", base_url=EXPLABS_URL)
-        assert RC not in assistant  # generic table reads RC here; our override wins
+        assert RC not in assistant
 
-    def test_install_is_idempotent(self, carriers):
-        from agent import reasoning_carriers as rc
+    def test_plugin_import_leaves_core_modules_untouched(self, plugin, tmp_path):
+        """Load the plugin in a clean interpreter and compare every attribute of
+        the core carrier/sanitization modules (and ProviderProfile) by identity."""
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
 
-        assert carriers.install_generic_carrier_fallback() is True
-        wrapped = rc._shape
-        assert carriers.install_generic_carrier_fallback() is True
-        assert rc._shape is wrapped
+        import providers
+
+        root = Path(plugin.__file__).resolve().parent
+        hermes_root = Path(providers.__file__).resolve().parent.parent
+        script = f"""
+import sys
+sys.path.insert(0, {str(root)!r})
+import conftest
+from agent import reasoning_carriers as rc, message_sanitization as ms
+from providers.base import ProviderProfile
+snap = {{m: dict(vars(m)) for m in (rc, ms)}}
+cls = dict(vars(ProviderProfile))
+conftest._load_plugin()
+for m, before in snap.items():
+    after = vars(m)
+    assert set(after) == set(before), (m.__name__, set(after) ^ set(before))
+    changed = [k for k in before if after[k] is not before[k]]
+    assert not changed, (m.__name__, changed)
+assert {{k: v for k, v in vars(ProviderProfile).items()}} == cls
+print("UNTOUCHED")
+"""
+        env = dict(os.environ, HERMES_HOME=str(tmp_path), HERMES_AGENT_ROOT=str(hermes_root))
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, env=env, timeout=120
+        )
+        assert result.returncode == 0, result.stderr[-2000:]
+        assert "UNTOUCHED" in result.stdout
 
 
 class TestFullPipeline:
@@ -450,12 +492,6 @@ class TestFullPipeline:
 
 
 class TestGuard:
-    def test_field_goes_through_optional_guard(self, plugin):
-        from providers.base import ProviderProfile
-
-        assert "message_carrier_text" in plugin._OPTIONAL_PROFILE_FIELDS
-        supported = getattr(ProviderProfile, "__dataclass_fields__", {})
-        if "message_carrier_text" in supported:
-            assert "message_carrier_text" in plugin._EXTRA_PROFILE_KWARGS
-        else:  # floor Hermes (v0.21.6): the guard must drop it
-            assert "message_carrier_text" not in plugin._EXTRA_PROFILE_KWARGS
+    def test_global_carrier_field_is_never_passed(self, plugin):
+        assert "message_carrier_text" not in plugin._OPTIONAL_PROFILE_FIELDS
+        assert "message_carrier_text" not in plugin._EXTRA_PROFILE_KWARGS

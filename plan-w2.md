@@ -2,10 +2,10 @@
 
 ## What shipped
 
-- `carriers.py`: capture/decide/shape helpers for the gateway's plaintext
-  `reasoning_content` channel, plus `install_generic_carrier_fallback()`.
-- `__init__.py`: `message_carrier_text` declaration (guarded, post-floor),
-  `replay_message_carriers` hook reading the catalog cache only.
+- `carriers.py`: the catalog-gated replay decision for the gateway's
+  `reasoning_content` channel (0.8.x also had `install_generic_carrier_fallback()`).
+- `__init__.py`: `replay_message_carriers` hook reading the catalog cache only
+  (0.8.x also declared `message_carrier_text`).
 - `catalog.py`: `reasoning_content_native` parsed from `/v1/models` rows.
 
 ## Contract
@@ -18,14 +18,26 @@
 - Cold catalog cache fails open to `None` so core re-asks per message and
   recovers once the warmer attests a lane (never memoized as `{}`).
 
-## Why the declaration needed a fallback patcher
+## Superseded in 0.9.0: no declaration, no patcher
 
 Core treats `message_carrier_text` as a **global** carrier declaration. A bare
-declaration would make core strip `reasoning_content` from every provider,
-including DeepSeek/Kimi wires that must echo it. `install_generic_carrier_fallback()`
-patches `agent.reasoning_carriers._shape` to leave non-Experiential-Labs routes
-on their previous behaviour, and the declaration is suppressed inside the
-plugin host process (`HERMES_PLUGIN_HOST_PROCESS`).
+declaration made core strip `reasoning_content` from every provider,
+including DeepSeek/Kimi wires that must echo it, so 0.8.x wrapped
+`agent.reasoning_carriers._shape` to restore other routes. Replacing a core
+function breaks plugin-catalog rule 9 (`hermes plugins validate`), and core
+has no per-profile scope for the declaration, so 0.9.0 drops both:
+
+- fresh turns ride core's generic replay (`route_reasoning_carriers`: an
+  unlisted remote host reads `reasoning_content`), byte-identical to any
+  other provider;
+- `replay_message_carriers` still gates 0.8.x rows that carry the private
+  `hermes.native_assistant` record.
+
+Lost: the catalog gate on fresh turns. A lane that does not attest
+`reasoning_content_native` now gets the stored reasoning text back as
+`reasoning_content` like any default route (the gateway only emits the field
+on native lanes, so this matters only after a mid-session model switch).
+A public `llm_request` middleware could restore the gate later if needed.
 
 ## Test-harness notes
 
