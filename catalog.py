@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Sequence
+from urllib.parse import urlparse
 
 _DEFAULT_BASE_URL = "https://api.experientiallabs.ai/v1"
 _PUBLIC_MODEL_DETAIL_BASE = "https://api.experientiallabs.ai/api/models"
@@ -1092,7 +1093,13 @@ def fetch_public_catalog_meta(
 
 
 def _resolve_credentials() -> tuple[str, str]:
-    """Resolve ``(api_key, base_url)`` for background warming, fail-open."""
+    """Resolve ``(api_key, base_url)`` for background warming, fail-closed.
+
+    Only Hermes' profile-aware resolver may supply a key. When it raises or
+    returns nothing usable, return no key (callers then skip the keyed warm):
+    one gateway process can serve several profiles, and bare ``os.environ``
+    holds the launch profile's key and base URL, not the active profile's.
+    """
     try:
         from hermes_cli.runtime_provider import resolve_runtime_provider
 
@@ -1103,13 +1110,25 @@ def _resolve_credentials() -> tuple[str, str]:
             return key, base
     except Exception:  # noqa: BLE001
         pass
-    key = (
-        os.environ.get("EXPLABS_API_KEY")
-        or os.environ.get("EXPERIENTIALLABS_API_KEY")
-        or ""
-    ).strip()
-    base = (os.environ.get("EXPLABS_BASE_URL") or "").strip().rstrip("/") or _DEFAULT_BASE_URL
-    return key, base
+    return "", _DEFAULT_BASE_URL
+
+
+def _is_default_base_url(base_url: str | None) -> bool:
+    """True when *base_url* is empty or the default ``https://`` serving host."""
+    raw = (base_url or "").strip()
+    if not raw:
+        return True
+    try:
+        parsed = urlparse(raw)
+        default = urlparse(_DEFAULT_BASE_URL)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        return (
+            parsed.scheme.lower() == "https"
+            and host == default.hostname
+            and parsed.port in (None, 443)
+        )
+    except ValueError:
+        return False
 
 
 def _models_endpoint(base_url: str | None) -> str:
@@ -1117,13 +1136,24 @@ def _models_endpoint(base_url: str | None) -> str:
     return f"{base}/models"
 
 
-def _user_agent() -> str:
-    try:
-        from providers.base import _profile_user_agent
+def hermes_version() -> str | None:
+    """Installed Hermes version via stdlib package metadata (no core import).
 
-        return _profile_user_agent()
+    ``None`` when unknown (source checkouts report ``0.0.0``).
+    """
+    try:
+        import importlib.metadata as md
+
+        version = str(md.version("hermes-agent") or "").strip()
     except Exception:  # noqa: BLE001
-        return "hermes-cli"
+        return None
+    return version if version and version != "0.0.0" else None
+
+
+def _user_agent() -> str:
+    """``hermes-cli/<version>``, else ``hermes-cli`` (never the urllib default)."""
+    version = hermes_version()
+    return f"hermes-cli/{version}" if version else "hermes-cli"
 
 
 def fetch_v1_catalog(
@@ -1305,8 +1335,10 @@ def fetch_model_context_live(
 
     url = f"{_PUBLIC_MODEL_DETAIL_BASE}/{quote(slug, safe='')}"
     headers = {"Accept": "application/json", "User-Agent": _user_agent()}
+    # The detail host is fixed; only send a key resolved for that same host
+    # (a custom EXPLABS_BASE_URL key belongs to a different endpoint).
     token = (api_key or "").strip()
-    if token:
+    if token and _is_default_base_url(base_url):
         headers["Authorization"] = f"Bearer {token}"
 
     try:

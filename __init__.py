@@ -34,6 +34,7 @@ against Hermes' built-in Nous Portal provider wherever the gateway and
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -55,6 +56,7 @@ if __package__:
         fetch_v1_catalog,
         get_cached_entries,
         get_model_entry,
+        hermes_version,
         invalidate_catalog_cache,
         resolve_reasoning_effort,
     )
@@ -83,6 +85,7 @@ else:  # pragma: no cover - only when imported without package context
         fetch_v1_catalog,
         get_cached_entries,
         get_model_entry,
+        hermes_version,
         invalidate_catalog_cache,
         resolve_reasoning_effort,
     )
@@ -212,6 +215,18 @@ def _is_explabs_url(base_url: str | None) -> bool:
     return host == _EXPLABS_HOST or host.endswith(f".{_EXPLABS_HOST}")
 
 
+# Cron fires use ``cron_<job_id>_<YYYYMMDD_HHMMSS>``; dropping the per-fire
+# timestamp lets repeat fires of one job share a sticky scope (same rule as
+# Hermes' Codex transport, kept local so no private core helper is imported).
+_CRON_SESSION_ID_RE = re.compile(r"^(cron_.+)_\d{8}_\d{6}$")
+
+
+def _normalize_session_scope(scope: str) -> str:
+    cleaned = str(scope or "").strip()
+    match = _CRON_SESSION_ID_RE.match(cleaned)
+    return match.group(1) if match else cleaned
+
+
 def _sticky_session_id(session_id: str | None) -> str | None:
     """Resolve the conversation-affinity scope, mirroring ``NousProfile``."""
     scope: str | None = None
@@ -224,45 +239,25 @@ def _sticky_session_id(session_id: str | None) -> str | None:
 
     if not scope:
         return None
+    return _normalize_session_scope(scope) or None
 
-    try:
-        from agent.transports.codex import _cache_scope_from_session_id
 
-        hashed = _cache_scope_from_session_id(scope)
-        if hashed:
-            return hashed
-    except Exception:  # noqa: BLE001
-        pass
-
-    cleaned = str(scope).strip()
-    return cleaned or None
+def _hermes_client_tag() -> str | None:
+    """``hermes-client-v<version>`` when the installed Hermes version is known."""
+    version = hermes_version()
+    return f"hermes-client-v{version}" if version else None
 
 
 def _build_explabs_tags(session_id: str | None) -> dict[str, str]:
     """Safe, non-PII ``X-Explabs-Tags`` dictionary (<=16 entries, <=8 KiB).
 
-    Extracts safe ``key=value`` metadata from Hermes' ``nous_portal_tags`` when
-    available (skipping ``conversation`` because it travels in
-    ``X-Explabs-Session-Id``).
+    Built locally: ``product`` plus the Hermes ``client`` version. The
+    conversation id is never a tag (it travels in ``X-Explabs-Session-Id``).
     """
     tags: dict[str, str] = {"product": "hermes-agent"}
-    try:
-        from agent.portal_tags import nous_portal_tags
-
-        raw_tags = nous_portal_tags(session_id=session_id)
-        if isinstance(raw_tags, (list, tuple)):
-            for item in raw_tags:
-                if not isinstance(item, str) or "=" not in item:
-                    continue
-                k, v = item.split("=", 1)
-                k = k.strip().lower()
-                v = v.strip()
-                if not k or not v or k == "conversation":
-                    continue
-                if len(tags) < 16:
-                    tags[k] = v[:128]
-    except Exception:  # noqa: BLE001
-        pass
+    client = _hermes_client_tag()
+    if client:
+        tags["client"] = client[:128]
     return tags
 
 

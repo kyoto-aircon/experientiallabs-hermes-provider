@@ -45,6 +45,25 @@ _MODELS: dict[str, dict[str, Any]] = {
 }
 
 
+def _scoped_env(name: str) -> str:
+    """Read *name* through Hermes' profile secret scope (fail-closed).
+
+    One gateway can serve several profiles and ``os.environ`` holds the launch
+    profile's values, so the scope is authoritative. An unscoped read while
+    multiplexing (``UnscopedSecretError``) returns ``""``. Cores predating
+    ``agent.secret_scope`` run one profile per process, so ``os.environ`` is
+    that profile's own env there.
+    """
+    try:
+        from agent.secret_scope import get_secret
+    except Exception:  # noqa: BLE001
+        return (os.environ.get(name) or "").strip()
+    try:
+        return str(get_secret(name) or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _secret_from_hermes() -> str:
     try:
         from tools.tool_backend_helpers import resolve_provider_secret
@@ -54,14 +73,14 @@ def _secret_from_hermes() -> str:
 
 
 def _api_key() -> str:
-    key = (os.environ.get(API_KEY_ENV) or os.environ.get(API_KEY_FALLBACK_ENV) or "").strip()
+    key = _scoped_env(API_KEY_ENV) or _scoped_env(API_KEY_FALLBACK_ENV)
     if key:
         return key
     return _secret_from_hermes()
 
 
 def _base_url() -> str:
-    return (os.environ.get(BASE_URL_ENV) or DEFAULT_BASE_URL).strip().rstrip("/")
+    return (_scoped_env(BASE_URL_ENV) or DEFAULT_BASE_URL).strip().rstrip("/")
 
 
 def _config_section(name: str) -> dict[str, Any]:

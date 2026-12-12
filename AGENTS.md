@@ -75,7 +75,10 @@ key but are installed separately.
   `test_classify.py`, `test_free_models.py`, `test_catalog.py`,
   `test_sampling.py`, `test_carriers.py`, `test_retry_safety.py`,
   `test_picker.py`, `test_responses_wire.py`, `test_media_backends.py`,
-  `test_reasoning_routes.py`, `test_conftest_bridge.py`.
+  `test_reasoning_routes.py`, `test_conftest_bridge.py`, `test_credential_scope.py`.
+  The credential tests cover profile isolation. If the active profile cannot
+  resolve credentials, skip authenticated catalog requests. Never substitute
+  the launch profile's environment key or base URL.
 - `pyproject.toml` — pytest config plus a minimal `[project]` table. There is
   intentionally no build backend; the `[project]` version only exists because
   Hermes' plugin manager copies this file into a uv workspace and `uv lock`
