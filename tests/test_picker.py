@@ -348,8 +348,12 @@ class TestPickerCatalogHook:
 
         monkeypatch.setattr(picker, "fetch_v1_catalog", forbid)
 
+    def _no_core_cache(self, monkeypatch, picker):
+        monkeypatch.setattr(picker, "read_core_disk_models", lambda: None)
+
     def test_cold_cache_returns_none_without_network(self, picker, monkeypatch):
         self._no_keyed_fetch(monkeypatch, picker)
+        self._no_core_cache(monkeypatch, picker)
 
         def forbid_probe(*, timeout=4.0):
             raise AssertionError("cold cache must fall through before the promo probe")
@@ -432,6 +436,92 @@ class TestPickerCatalogHook:
         assert picker.picker_catalog(force_refresh) is None
 
 
+class TestCoreDiskCacheMirror:
+    """The cache-first picker mirrors core's provider_models_cache.json row.
+
+    After one refresh, Hermes persists the full /v1/models list in
+    $HERMES_HOME/provider_models_cache.json; a later /model open (even a
+    cold plugin cache) must serve every cached model instantly — no
+    refresh click, no keyed HTTP.
+    """
+
+    def _write_core_row(self, picker, tmp_path, models, *, at=None, fp=None, fallback=False):
+        import json
+        import time as _time
+
+        row = {"models": list(models), "at": at if at is not None else _time.time()}
+        if fp is not None:
+            row["fp"] = fp
+        if fallback:
+            row["fallback"] = True
+        path = tmp_path / picker._CORE_CACHE_FILENAME
+        path.write_text(json.dumps({picker._PROVIDER_SLUG: row}), encoding="utf-8")
+        return path
+
+    def test_read_core_disk_models_returns_ids_and_age(self, picker, tmp_path, monkeypatch):
+        import time as _time
+
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        monkeypatch.setattr(picker, "_core_credential_fingerprint", lambda: "fp123")
+        self._write_core_row(picker, tmp_path, ["a", "b"], at=_time.time() - 30, fp="fp123")
+        ids, age = picker.read_core_disk_models()
+        assert ids == ["a", "b"]
+        assert 25 <= age <= 35
+
+    def test_read_core_disk_models_rejects_fallback_and_foreign_rows(self, picker, tmp_path, monkeypatch):
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        monkeypatch.setattr(picker, "_core_credential_fingerprint", lambda: "fp123")
+        self._write_core_row(picker, tmp_path, ["a"], fallback=True)
+        assert picker.read_core_disk_models() is None
+        self._write_core_row(picker, tmp_path, ["a"], fp="other")
+        assert picker.read_core_disk_models() is None
+
+    def test_read_core_disk_models_missing_or_corrupt(self, picker, tmp_path, monkeypatch):
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        assert picker.read_core_disk_models() is None
+        (tmp_path / picker._CORE_CACHE_FILENAME).write_text("{not json", encoding="utf-8")
+        assert picker.read_core_disk_models() is None
+
+    def test_seed_mirrors_core_row_into_plugin_cache(self, picker, catalog, tmp_path, monkeypatch):
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        monkeypatch.setattr(picker, "_core_credential_fingerprint", lambda: "")
+        self._write_core_row(picker, tmp_path, ["m1", "m2"])
+        seeded = picker.seed_from_core_disk_cache()
+        assert seeded == ["m1", "m2"]
+        entries = catalog.get_cached_entries(warm=False)
+        assert set(entries) == {"m1", "m2"}
+
+    def test_seed_rejects_stale_row(self, picker, tmp_path, monkeypatch):
+        import time as _time
+
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        monkeypatch.setattr(picker, "_core_credential_fingerprint", lambda: "")
+        self._write_core_row(picker, tmp_path, ["m1"], at=_time.time() - picker._SEED_SERVE_TTL_S - 10)
+        assert picker.seed_from_core_disk_cache() is None
+
+    def test_cache_first_open_serves_core_row_without_keyed_fetch(self, picker, catalog, tmp_path, monkeypatch):
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        monkeypatch.setattr(picker, "_core_credential_fingerprint", lambda: "")
+        # Cold plugin cache, but core persisted a refresh earlier:
+        self._write_core_row(picker, tmp_path, ["m1", "m2", "m3"])
+
+        def forbid(**kwargs):
+            raise AssertionError("cache-first picker must not do a keyed fetch")
+
+        monkeypatch.setattr(picker, "fetch_v1_catalog", forbid)
+        monkeypatch.setattr(picker, "fetch_free_suffix_slugs", lambda *, timeout=4.0: ())
+        assert picker.picker_catalog(False) == ["m1", "m2", "m3"]
+
+    def test_fully_cold_start_still_falls_through(self, picker, monkeypatch):
+        monkeypatch.setattr(picker, "read_core_disk_models", lambda: None)
+
+        def forbid(**kwargs):
+            raise AssertionError("no cache anywhere must not keyed-fetch")
+
+        monkeypatch.setattr(picker, "fetch_v1_catalog", forbid)
+        assert picker.picker_catalog(False) is None
+
+
 class TestProfilePickerFields:
     NEW_KEYS = {"picker_catalog", "static_models", "picker_after", "registry_after"}
 
@@ -449,7 +539,10 @@ class TestProfilePickerFields:
         extra = {k: v for k, v in plugin._OPTIONAL_PROFILE_FIELDS.items() if k in floor_fields}
         assert not (self.NEW_KEYS & set(extra))
 
-    def test_installed_profile_carries_the_fields(self, plugin, picker):
+    def test_installed_profile_carries_the_fields(self, plugin, picker, monkeypatch):
+        # The core-disk mirror must not leak the real $HERMES_HOME row into
+        # this "cold cache" assertion: isolate it like the catalog cache.
+        monkeypatch.setattr(picker, "read_core_disk_models", lambda: None)
         prof = plugin.experientiallabs
         if _field_supported("static_models"):
             assert prof.static_models == plugin._FALLBACK_MODELS
@@ -484,7 +577,7 @@ class TestProfilePickerFields:
         )
         assert static_catalog("experientiallabs") == list(plugin._FALLBACK_MODELS)
 
-    def test_catalog_fetcher_wraps_the_hook(self, plugin, monkeypatch):
+    def test_catalog_fetcher_wraps_the_hook(self, plugin, picker, monkeypatch):
         if not _field_supported("picker_catalog"):
             pytest.skip("pre-floor Hermes: no picker_catalog field")
         try:
@@ -496,6 +589,9 @@ class TestProfilePickerFields:
             pytest.skip("pre-floor Hermes: no _catalog_fetcher seam")
         import providers
 
+        # Isolate the core-disk mirror so the "cold cache" assertion below
+        # does not depend on the real $HERMES_HOME row.
+        monkeypatch.setattr(picker, "read_core_disk_models", lambda: None)
         monkeypatch.setattr(
             providers,
             "get_provider_profile",
