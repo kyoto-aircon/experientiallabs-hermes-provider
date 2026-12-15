@@ -25,17 +25,24 @@ sibling plugin modules are imported at module load.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 # Hermes imports the plugin as a package; some tooling imports flat (same
 # dual path as __init__.py).
 if __package__:
     from .catalog import (
+        _FAIL_COOLDOWN_S,
         _ROUTING_SUFFIXES,
+        _hermes_home_dir,
         _resolve_credentials,
+        _save_disk_cache,
+        _state,
         base_model_slug,
         fetch_v1_catalog,
         get_cached_entries,
+        parse_v1_catalog,
+        seed_catalog_from_v1_items,
     )
     from .free_models import (
         _FREE_PROBE_TIMEOUT_S,
@@ -44,11 +51,17 @@ if __package__:
     )
 else:  # pragma: no cover - only when imported without package context
     from catalog import (
+        _FAIL_COOLDOWN_S,
         _ROUTING_SUFFIXES,
+        _hermes_home_dir,
         _resolve_credentials,
+        _save_disk_cache,
+        _state,
         base_model_slug,
         fetch_v1_catalog,
         get_cached_entries,
+        parse_v1_catalog,
+        seed_catalog_from_v1_items,
     )
     from free_models import (
         _FREE_PROBE_TIMEOUT_S,
@@ -59,6 +72,18 @@ else:  # pragma: no cover - only when imported without package context
 # Matches fetch_models' picker budget: one keyed /v1/models GET plus the
 # clamped keyless promo probe.
 _PICKER_FETCH_TIMEOUT_S = 8.0
+
+# Core's per-provider model-list disk cache (hermes_cli/models.py writes
+# $HERMES_HOME/provider_models_cache.json on every refresh with a 1h fresh
+# TTL + 7d stale-while-revalidate). After one refresh the full ~900-model
+# list sits in that row; we mirror it into the plugin catalog cache so a
+# later /model open serves every model instantly, no refresh click needed.
+_PROVIDER_SLUG = "experientiallabs"
+_CORE_CACHE_FILENAME = "provider_models_cache.json"
+# How long a mirrored core row is trusted before the normal open re-seeds
+# from a live fetch: keep it short (1h, matching core's fresh TTL) so the
+# picker tracks catalog changes without anyone clicking refresh.
+_SEED_SERVE_TTL_S = 3600
 
 
 def entry_has_fast_path(entry: Any) -> bool:
@@ -147,6 +172,160 @@ def merge_fast_slugs(
     return merge_free_slugs(live, fast)
 
 
+def read_core_disk_models() -> tuple[list[str], float] | None:
+    """``(model_ids, age_seconds)`` from core's ``provider_models_cache.json`` row.
+
+    Reads the row Hermes' ``cached_provider_model_ids`` wrote on the last
+    refresh/switch. Returns ``None`` when there is no usable row: missing
+    file, corrupt JSON, a foreign credential fingerprint (key rotated
+    since), a curated-fallback placeholder row, or an empty model list.
+    Never raises, never touches the network.
+    """
+    home = _hermes_home_dir()
+    if home is None:
+        return None
+    path = home / _CORE_CACHE_FILENAME
+    if not path.exists():
+        return None
+    try:
+        import json
+
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(payload, dict):
+        return None
+    entry = payload.get(_PROVIDER_SLUG)
+    if not isinstance(entry, dict) or entry.get("fallback"):
+        return None
+    models = entry.get("models")
+    at = entry.get("at")
+    if (
+        not isinstance(models, list)
+        or not models
+        or not isinstance(at, (int, float))
+        or isinstance(at, bool)
+    ):
+        return None
+    fp = _core_credential_fingerprint()
+    # Fail closed like core's _cache_entry_valid: an unknown fingerprint must
+    # not accept any row, and a row without fp is only trusted when core
+    # itself could not compute one either.
+    if fp:
+        if entry.get("fp") != fp:
+            return None
+    elif entry.get("fp") is not None:
+        return None
+    import time as _time
+
+    age = max(0.0, _time.time() - float(at))
+    return [str(m) for m in models if m], age
+
+
+def _core_credential_fingerprint() -> str:
+    """Core's fingerprint for this provider's cache row, lazily; "" if unknown."""
+    try:
+        from hermes_cli.models import _credential_fingerprint
+
+        return str(_credential_fingerprint(_PROVIDER_SLUG))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def seed_from_core_disk_cache() -> list[str] | None:
+    """Mirror core's cached ``/v1/models`` row into the plugin catalog cache.
+
+    Returns the seeded base-id list, or ``None`` when there was nothing usable
+    (cold/foreign/stale core row). The mirrored entries are metadata-light
+    (id + chat/tool defaults); rich metadata is re-derived on the next live
+    fetch. Routing-suffixed ids (``:free``/``:fast``/``:online``) are NOT
+    mirrored as entries — ``:free`` promos come only from the live promo
+    probe (an ended promo must not keep listing), and a mirrored ``X:fast``
+    re-attests ``X``'s fast path via ``service_tier_pricing_enabled``.
+    The disk mirror is written with the core row's own timestamp plus a
+    ``seeded_from_core`` marker, so readers treat it as a seed, not a fresh
+    rich catalog (see catalog.get_cached_entries). Never raises, never
+    blocks on HTTP.
+    """
+    seeded = read_core_disk_models()
+    if seeded is None:
+        return None
+    ids, age = seeded
+    if age >= _SEED_SERVE_TTL_S:
+        return None  # too old to serve without a refresh
+    try:
+        bases: list[str] = []
+        fast_bases: set[str] = set()
+        for mid in ids:
+            mid = str(mid)
+            if not mid:
+                continue
+            lowered = mid.lower()
+            if lowered.endswith(_ROUTING_SUFFIXES):
+                base = base_model_slug(mid)
+                if base and lowered.endswith(":fast"):
+                    fast_bases.add(base)
+                continue  # suffixed variants are re-derived, never mirrored
+            bases.append(mid)
+        if not bases:
+            return None
+        items = [{"id": mid, "object": "model"} for mid in bases]
+        _, entries = parse_v1_catalog(items)
+        for base in fast_bases:
+            entry = entries.get(base)
+            if isinstance(entry, dict):
+                entry["service_tier_pricing_enabled"] = True
+        if not entries:
+            return None
+        st = _state()
+        st.entries = entries
+        st.failed_at = None
+        st.disk_checked = True
+        st.public_meta_loaded = False
+        import time as _time
+
+        _save_disk_cache(
+            entries, ts=_time.time() - age, seeded_from_core=True
+        )
+        return bases
+    except Exception:  # noqa: BLE001 - seeding is best-effort
+        return None
+
+
+def warm_model_list_async() -> None:
+    """Fire-and-forget background warm of the keyed ``/v1/models`` catalog.
+
+    Fail-cooled (``_FAIL_COOLDOWN_S``), at most one warm per process,
+    skipped under pytest. Never raises. Called after a cache hit so a
+    cold start self-heals without any user action.
+    """
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    st = _state()
+    if st.warm_started:
+        return
+    import time as _time
+
+    if st.failed_at is not None and (_time.monotonic() - st.failed_at) < _FAIL_COOLDOWN_S:
+        return
+    st.warm_started = True
+    try:
+        import contextvars
+        import threading
+
+        def _warm() -> None:
+            api_key, base_url = _resolve_credentials()
+            if api_key:
+                fetch_v1_catalog(api_key=api_key, base_url=base_url, timeout=6.0)
+
+        ctx = contextvars.copy_context()
+        threading.Thread(
+            target=ctx.run, args=(_warm,), name="explabs-model-list-warm", daemon=True
+        ).start()
+    except Exception:  # noqa: BLE001
+        st.warm_started = False
+
+
 def picker_catalog(force_refresh: bool = False) -> list[str] | None:
     """Provider-owned model picker catalog (``ProviderProfile.picker_catalog``).
 
@@ -157,8 +336,12 @@ def picker_catalog(force_refresh: bool = False) -> list[str] | None:
     - Cache-first (``force_refresh=False``): chat/tool ids from the
       memory/disk catalog cache, plus current ``:free`` promo variants
       (keyless probe) and attested ``:fast`` variants. Never blocks on a
-      keyed HTTP fetch; a cold cache returns ``None`` (the generic path then
-      does the live fetch and seeds the cache).
+      keyed HTTP fetch. When the plugin cache is cold, the row Hermes wrote
+      on the last refresh (``provider_models_cache.json``) is mirrored in
+      first, so after one refresh every later open — even a cold plugin
+      cache, even with the gateway down — lists every model instantly. A
+      fully cold start returns ``None`` (the generic path then does one
+      live fetch and core persists it for next time).
     - ``force_refresh=True``: the live fetch path (keyed ``/v1/models`` +
       promo probe), seeding the cache — used by ``/model --refresh``.
 
@@ -176,7 +359,17 @@ def picker_catalog(force_refresh: bool = False) -> list[str] | None:
             merged = merge_free_slugs(live, free)
             entries = get_cached_entries(warm=False)
         else:
-            entries = get_cached_entries(warm=True)
+            entries = get_cached_entries(warm=False)
+            if not entries:
+                # Cold plugin cache: serve the list core persisted on the
+                # last refresh (mirrored into the plugin cache) before
+                # falling through to a blocking live fetch.
+                seeded = seed_from_core_disk_cache()
+                if seeded is None:
+                    return None
+                entries = get_cached_entries(warm=False)
+            if entries:
+                warm_model_list_async()
             if not entries:
                 return None
             ids = [mid for mid, entry in entries.items() if entry_is_chat_tool(entry)]
@@ -184,6 +377,9 @@ def picker_catalog(force_refresh: bool = False) -> list[str] | None:
                 return None
             free = fetch_free_suffix_slugs(timeout=_FREE_PROBE_TIMEOUT_S)
             merged = merge_free_slugs(ids, free)
+        # Suffixed ids mirrored from core's row are re-attested here: a
+        # mirrored ``X:fast`` marks base ``X``'s fast path, so the variant is
+        # re-derived below instead of being served as a stale entry.
         fast = fast_suffix_slugs(entries, listed=merged or ())
         return merge_fast_slugs(merged, fast)
     except Exception:  # noqa: BLE001 - a picker hook must never raise into Hermes

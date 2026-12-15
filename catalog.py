@@ -990,15 +990,46 @@ def _load_disk_cache() -> tuple[dict[str, dict[str, Any]] | None, float]:
     return (clean or None), age
 
 
-def _save_disk_cache(entries: dict[str, dict[str, Any]]) -> None:
+def disk_cache_is_seeded() -> bool:
+    """True when the on-disk plugin cache is a metadata-light core-row seed.
+
+    A seed carries no pricing/context/reasoning metadata, so it must not be
+    treated as a fresh rich catalog: readers should warm the live catalog.
+    """
+    path = _disk_cache_path()
+    if path is None or not path.exists():
+        return False
+    try:
+        import json as _json
+
+        payload = _json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(payload, dict) and payload.get("seeded_from_core") is True
+
+
+def _save_disk_cache(
+    entries: dict[str, dict[str, Any]],
+    *,
+    ts: float | None = None,
+    seeded_from_core: bool = False,
+) -> None:
     path = _disk_cache_path()
     if path is None or not entries:
         return
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".json.tmp")
+        payload: dict[str, Any] = {
+            "ts": time.time() if ts is None else float(ts),
+            "entries": entries,
+        }
+        if seeded_from_core:
+            # Mark the mirror as a seed: it carries only id rows, so a later
+            # reader must not mistake it for a fresh rich catalog.
+            payload["seeded_from_core"] = True
         tmp.write_text(
-            json.dumps({"ts": time.time(), "entries": entries}, separators=(",", ":")),
+            json.dumps(payload, separators=(",", ":")),
             encoding="utf-8",
         )
         os.replace(tmp, path)
@@ -1263,7 +1294,12 @@ def warm_catalog_async() -> None:
 
 
 def get_cached_entries(*, warm: bool = True) -> dict[str, dict[str, Any]] | None:
-    """Cache-only map of ``model_id -> entry`` (memory, then disk mirror; never HTTP)."""
+    """Cache-only map of ``model_id -> entry`` (memory, then disk mirror; never HTTP).
+
+    A disk row marked ``seeded_from_core`` (a metadata-light mirror of core's
+    ``provider_models_cache.json``) is served but never counts as fresh: the
+    background warmer always runs alongside it so the rich catalog is restored.
+    """
     st = _state()
     if st.entries is None and not st.disk_checked:
         st.disk_checked = True
@@ -1274,7 +1310,8 @@ def get_cached_entries(*, warm: bool = True) -> dict[str, dict[str, Any]] | None
                 isinstance(e, dict) and "supports_vision" in e
                 for e in disk_entries.values()
             )
-            if warm and age >= _DISK_TTL_S:
+            seeded = disk_cache_is_seeded()
+            if warm and (seeded or age >= _DISK_TTL_S):
                 warm_catalog_async()
             elif warm and not st.public_meta_loaded:
                 warm_public_meta_async()
