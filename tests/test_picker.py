@@ -102,8 +102,18 @@ def catalog(plugin):
 
 @pytest.fixture(autouse=True)
 def _clean_catalog_cache(catalog, monkeypatch, tmp_path):
-    """Isolate every test's in-memory + disk catalog cache (same as test_catalog)."""
+    """Isolate every test's in-memory + disk catalog cache (same as test_catalog).
+
+    ``picker`` imports ``_hermes_home_dir`` by name, so its copy must be
+    patched too — otherwise the core-disk mirror reads the real
+    $HERMES_HOME/provider_models_cache.json and tests depend on the machine.
+    """
+    import importlib as _il
+
     monkeypatch.setattr(catalog, "_hermes_home_dir", lambda: tmp_path)
+    picker_mod = _il.import_module(f"{catalog.__package__}.picker")
+    monkeypatch.setattr(picker_mod, "_hermes_home_dir", lambda: tmp_path)
+    monkeypatch.setattr(picker_mod, "_core_credential_fingerprint", lambda: "")
     catalog.invalidate_catalog_cache()
     yield
     catalog.invalidate_catalog_cache()
@@ -491,6 +501,75 @@ class TestCoreDiskCacheMirror:
         entries = catalog.get_cached_entries(warm=False)
         assert set(entries) == {"m1", "m2"}
 
+    def test_seed_strips_routing_suffixes_and_reatttests_fast(self, picker, catalog, tmp_path, monkeypatch):
+        # B1 regression: core's row contains the hook's own suffixed output.
+        # Suffixed ids must NOT be mirrored as entries (an ended :free promo
+        # must not keep listing), but a mirrored X:fast re-attests X's fast path.
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        monkeypatch.setattr(picker, "_core_credential_fingerprint", lambda: "")
+        self._write_core_row(picker, tmp_path, ["a", "a:fast", "expired-promo:free", "b"])
+        seeded = picker.seed_from_core_disk_cache()
+        assert seeded == ["a", "b"]
+        entries = catalog.get_cached_entries(warm=False)
+        assert set(entries) == {"a", "b"}
+        assert entries["a"].get("service_tier_pricing_enabled") is True
+        assert picker.entry_has_fast_path(entries["a"])
+        assert not picker.entry_has_fast_path(entries["b"])
+
+    def test_seed_marks_disk_cache_as_seeded_with_core_timestamp(self, picker, catalog, tmp_path, monkeypatch):
+        # B2 regression: the disk mirror must carry the core row's own ts and
+        # the seeded_from_core marker, so readers never treat the metadata-
+        # light seed as a fresh rich catalog.
+        import json as _json
+        import time as _time
+
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        monkeypatch.setattr(picker, "_core_credential_fingerprint", lambda: "")
+        core_at = _time.time() - 3000
+        self._write_core_row(picker, tmp_path, ["m1"], at=core_at)
+        assert picker.seed_from_core_disk_cache() == ["m1"]
+        payload = _json.loads((tmp_path / "cache" / catalog._DISK_CACHE_FILENAME).read_text())
+        assert payload.get("seeded_from_core") is True
+        assert abs(payload["ts"] - core_at) < 1.0  # core row's age, not "now"
+        assert catalog.disk_cache_is_seeded() is True
+
+    def test_get_cached_entries_warms_on_seeded_disk_cache(self, picker, catalog, tmp_path, monkeypatch):
+        # A seeded disk row is served but always triggers the background warm.
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        monkeypatch.setattr(picker, "_core_credential_fingerprint", lambda: "")
+        self._write_core_row(picker, tmp_path, ["m1"])
+        assert picker.seed_from_core_disk_cache() == ["m1"]
+        catalog.invalidate_catalog_cache()
+        warmed = []
+        monkeypatch.setattr(catalog, "warm_catalog_async", lambda: warmed.append(1))
+        entries = catalog.get_cached_entries(warm=True)
+        assert set(entries) == {"m1"}
+        assert warmed == [1]
+
+    def test_seed_fail_open_on_parse_error(self, picker, tmp_path, monkeypatch):
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        monkeypatch.setattr(picker, "_core_credential_fingerprint", lambda: "")
+        self._write_core_row(picker, tmp_path, ["m1"])
+
+        def boom(items):
+            raise RuntimeError("parse exploded")
+
+        monkeypatch.setattr(picker, "parse_v1_catalog", boom)
+        assert picker.seed_from_core_disk_cache() is None
+
+    def test_seed_all_suffixed_row_yields_none(self, picker, tmp_path, monkeypatch):
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        monkeypatch.setattr(picker, "_core_credential_fingerprint", lambda: "")
+        self._write_core_row(picker, tmp_path, ["only:free"])
+        assert picker.seed_from_core_disk_cache() is None
+
+    def test_read_core_disk_models_fails_closed_without_fingerprint(self, picker, tmp_path, monkeypatch):
+        # Unknown fingerprint must not accept a row that carries one.
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        monkeypatch.setattr(picker, "_core_credential_fingerprint", lambda: "")
+        self._write_core_row(picker, tmp_path, ["a"], fp="someone")
+        assert picker.read_core_disk_models() is None
+
     def test_seed_rejects_stale_row(self, picker, tmp_path, monkeypatch):
         import time as _time
 
@@ -511,6 +590,17 @@ class TestCoreDiskCacheMirror:
         monkeypatch.setattr(picker, "fetch_v1_catalog", forbid)
         monkeypatch.setattr(picker, "fetch_free_suffix_slugs", lambda *, timeout=4.0: ())
         assert picker.picker_catalog(False) == ["m1", "m2", "m3"]
+
+    def test_cache_first_open_redrives_fast_from_mirrored_row(self, picker, catalog, tmp_path, monkeypatch):
+        # A mirrored X:fast re-attests X's fast path; the picker output then
+        # carries X:fast exactly once (re-derived, not mirrored as an entry).
+        monkeypatch.setattr(picker, "_hermes_home_dir", lambda: tmp_path)
+        monkeypatch.setattr(picker, "_core_credential_fingerprint", lambda: "")
+        self._write_core_row(picker, tmp_path, ["m1", "m1:fast", "m2", "m2:free"])
+        monkeypatch.setattr(picker, "fetch_v1_catalog", lambda **kw: (_ for _ in ()).throw(AssertionError("no keyed fetch")))
+        monkeypatch.setattr(picker, "fetch_free_suffix_slugs", lambda *, timeout=4.0: ())
+        result = picker.picker_catalog(False)
+        assert result == ["m1", "m2", "m1:fast"]
 
     def test_fully_cold_start_still_falls_through(self, picker, monkeypatch):
         monkeypatch.setattr(picker, "read_core_disk_models", lambda: None)

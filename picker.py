@@ -200,10 +200,21 @@ def read_core_disk_models() -> tuple[list[str], float] | None:
         return None
     models = entry.get("models")
     at = entry.get("at")
-    if not isinstance(models, list) or not models or not isinstance(at, (int, float)):
+    if (
+        not isinstance(models, list)
+        or not models
+        or not isinstance(at, (int, float))
+        or isinstance(at, bool)
+    ):
         return None
     fp = _core_credential_fingerprint()
-    if fp and entry.get("fp") not in (None, fp):
+    # Fail closed like core's _cache_entry_valid: an unknown fingerprint must
+    # not accept any row, and a row without fp is only trusted when core
+    # itself could not compute one either.
+    if fp:
+        if entry.get("fp") != fp:
+            return None
+    elif entry.get("fp") is not None:
         return None
     import time as _time
 
@@ -224,10 +235,17 @@ def _core_credential_fingerprint() -> str:
 def seed_from_core_disk_cache() -> list[str] | None:
     """Mirror core's cached ``/v1/models`` row into the plugin catalog cache.
 
-    Returns the seeded id list, or ``None`` when there was nothing usable
+    Returns the seeded base-id list, or ``None`` when there was nothing usable
     (cold/foreign/stale core row). The mirrored entries are metadata-light
     (id + chat/tool defaults); rich metadata is re-derived on the next live
-    fetch. Never raises, never blocks on HTTP.
+    fetch. Routing-suffixed ids (``:free``/``:fast``/``:online``) are NOT
+    mirrored as entries — ``:free`` promos come only from the live promo
+    probe (an ended promo must not keep listing), and a mirrored ``X:fast``
+    re-attests ``X``'s fast path via ``service_tier_pricing_enabled``.
+    The disk mirror is written with the core row's own timestamp plus a
+    ``seeded_from_core`` marker, so readers treat it as a seed, not a fresh
+    rich catalog (see catalog.get_cached_entries). Never raises, never
+    blocks on HTTP.
     """
     seeded = read_core_disk_models()
     if seeded is None:
@@ -236,16 +254,40 @@ def seed_from_core_disk_cache() -> list[str] | None:
     if age >= _SEED_SERVE_TTL_S:
         return None  # too old to serve without a refresh
     try:
-        items = [{"id": mid, "object": "model"} for mid in ids]
+        bases: list[str] = []
+        fast_bases: set[str] = set()
+        for mid in ids:
+            mid = str(mid)
+            if not mid:
+                continue
+            lowered = mid.lower()
+            if lowered.endswith(_ROUTING_SUFFIXES):
+                base = base_model_slug(mid)
+                if base and lowered.endswith(":fast"):
+                    fast_bases.add(base)
+                continue  # suffixed variants are re-derived, never mirrored
+            bases.append(mid)
+        if not bases:
+            return None
+        items = [{"id": mid, "object": "model"} for mid in bases]
         _, entries = parse_v1_catalog(items)
+        for base in fast_bases:
+            entry = entries.get(base)
+            if isinstance(entry, dict):
+                entry["service_tier_pricing_enabled"] = True
         if not entries:
             return None
         st = _state()
         st.entries = entries
         st.failed_at = None
         st.disk_checked = True
-        _save_disk_cache(entries)
-        return ids
+        st.public_meta_loaded = False
+        import time as _time
+
+        _save_disk_cache(
+            entries, ts=_time.time() - age, seeded_from_core=True
+        )
+        return bases
     except Exception:  # noqa: BLE001 - seeding is best-effort
         return None
 
@@ -335,6 +377,9 @@ def picker_catalog(force_refresh: bool = False) -> list[str] | None:
                 return None
             free = fetch_free_suffix_slugs(timeout=_FREE_PROBE_TIMEOUT_S)
             merged = merge_free_slugs(ids, free)
+        # Suffixed ids mirrored from core's row are re-attested here: a
+        # mirrored ``X:fast`` marks base ``X``'s fast path, so the variant is
+        # re-derived below instead of being served as a stale entry.
         fast = fast_suffix_slugs(entries, listed=merged or ())
         return merge_fast_slugs(merged, fast)
     except Exception:  # noqa: BLE001 - a picker hook must never raise into Hermes
